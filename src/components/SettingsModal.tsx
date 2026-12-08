@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  ChevronRight,
   CloudOff,
   Database,
   Download,
@@ -10,12 +11,14 @@ import {
   Loader2,
   MapPin,
   Moon,
+  Plus,
   Radio,
   RotateCcw,
   Send,
   Settings,
   Share2,
   SignalHigh,
+  Sparkles,
   Sun,
   SunMoon,
   Trash2,
@@ -63,6 +66,7 @@ interface SettingsModalProps {
   onSyncPendingNow: () => void;
   onOpenCommunitySubmit: () => void;
   onOpenLeaderboard: () => void;
+  onOpenOnboardingWizard: () => void;
   repeaters: Repeater[];
   recentlyDeleted: Repeater[];
   onOpenCsvImport: () => void;
@@ -168,6 +172,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onSyncPendingNow,
   onOpenCommunitySubmit,
   onOpenLeaderboard,
+  onOpenOnboardingWizard,
   repeaters,
   recentlyDeleted,
   onOpenCsvImport,
@@ -379,6 +384,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
+          {/* Quick Setup Wizard / App Tour Re-Run Banner Button */}
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onOpenOnboardingWizard();
+            }}
+            className="flex min-h-[54px] w-full items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50/90 px-4 py-3 text-left transition-colors hover:border-amber-400 hover:bg-amber-100/80 dark:border-amber-500/45 dark:bg-amber-500/15 dark:hover:border-amber-400 dark:hover:bg-amber-500/20 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-500"
+          >
+            <span className="flex items-center gap-3 min-w-0">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-slate-950">
+                <Sparkles className="h-4.5 w-4.5" aria-hidden="true" />
+              </span>
+              <span className="min-w-0">
+                <span className="block text-sm font-bold text-slate-950 dark:text-amber-200">
+                  Re-run Setup Wizard / App Tour
+                </span>
+                <span className="block text-xs text-slate-600 dark:text-amber-300/85 truncate">
+                  Switch radio labeling, rig profile, or walk a friend through the app
+                </span>
+              </span>
+            </span>
+            <ChevronRight
+              className="h-4.5 w-4.5 shrink-0 text-amber-700 dark:text-amber-300"
+              aria-hidden="true"
+            />
+          </button>
+
           {/* 1. Display Theme */}
           <section aria-labelledby="settings-theme-heading" className="space-y-2.5">
             <div className="flex items-center justify-between gap-2">
@@ -726,6 +759,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </span>
               </span>
               <Upload className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenCommunitySubmit();
+              }}
+              className="flex min-h-[50px] w-full items-center justify-between gap-3 rounded-xl bg-slate-950 px-4 py-3 text-left text-white transition-colors hover:bg-slate-800 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-500"
+            >
+              <span className="flex items-center gap-3 min-w-0">
+                <Plus className="h-5 w-5 shrink-0 stroke-[2.5]" aria-hidden="true" />
+                <span className="min-w-0">
+                  <span className="block text-sm font-bold">
+                    + Add Single Repeater
+                  </span>
+                  <span className="block text-xs text-slate-300 dark:text-slate-900/80 truncate">
+                    Log one repeater with GMRS presets, GPS &amp; tone — save privately or share
+                  </span>
+                </span>
+              </span>
+              <ChevronRight className="h-4 w-4 shrink-0 opacity-75" aria-hidden="true" />
             </button>
 
             {recentlyDeleted.length > 0 && (

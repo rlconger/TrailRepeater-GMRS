@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronUp,
   Compass,
+  HelpCircle,
   Lock,
   MapPin,
   MapPinOff,
@@ -17,6 +18,7 @@ import {
   Trash2,
   Volume2,
 } from 'lucide-react';
+import type { GmrsTermId } from '../data/gmrsGlossary';
 import type {
   ChannelLabelMode,
   ChannelSetupGroup,
@@ -46,6 +48,7 @@ interface TrailRepeaterCardProps {
   onEditSiteGps: (site: Repeater) => void;
   onToggleMobileChannel: (id: string, isMobile: boolean) => void;
   onDeleteImported?: (id: string) => void;
+  onExplainTerm: (termId: GmrsTermId) => void;
 }
 
 interface CompactSiteRowProps {
@@ -56,6 +59,7 @@ interface CompactSiteRowProps {
   onEditSiteGps: (site: Repeater) => void;
   onToggleMobileChannel: (id: string, isMobile: boolean) => void;
   onDeleteImported?: (id: string) => void;
+  onExplainTerm: (termId: GmrsTermId) => void;
 }
 
 const CompactSiteRow: React.FC<CompactSiteRowProps> = ({
@@ -66,6 +70,7 @@ const CompactSiteRow: React.FC<CompactSiteRowProps> = ({
   onEditSiteGps,
   onToggleMobileChannel,
   onDeleteImported,
+  onExplainTerm,
 }) => {
   const [detailsOpen, setDetailsOpen] = useState(false);
 
@@ -118,14 +123,32 @@ const CompactSiteRow: React.FC<CompactSiteRowProps> = ({
               </span>
             )}
             {isRxOnly ? (
-              <span className="inline-flex items-center gap-1 rounded-md border border-amber-400 bg-amber-100/90 px-1.5 py-0.5 text-[10px] font-bold text-amber-950 dark:border-amber-500/50 dark:bg-amber-500/20 dark:text-amber-300 whitespace-nowrap">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onExplainTerm('rx-only');
+                }}
+                title="What does RX Only mean? Tap to explain"
+                className="inline-flex items-center gap-1 rounded-md border border-amber-400 bg-amber-100/90 px-1.5 py-0.5 text-[10px] font-bold text-amber-950 transition-colors hover:border-amber-500 hover:bg-amber-200/80 dark:border-amber-500/50 dark:bg-amber-500/20 dark:text-amber-300 dark:hover:border-amber-400 whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-500"
+              >
                 <Volume2 className="h-3 w-3 shrink-0" aria-hidden="true" />
                 <span>RX Only</span>
-              </span>
+                <HelpCircle className="h-2.5 w-2.5 shrink-0 opacity-70" aria-hidden="true" />
+              </button>
             ) : (
-              <span className="inline-flex items-center rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300 whitespace-nowrap">
-                TX / RX
-              </span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onExplainTerm('tx-rx');
+                }}
+                title="What does TX / RX mean? Tap to explain"
+                className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800 transition-colors hover:border-emerald-400 hover:bg-emerald-100/80 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300 dark:hover:border-emerald-400 whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-emerald-500"
+              >
+                <span>TX / RX</span>
+                <HelpCircle className="h-2.5 w-2.5 shrink-0 opacity-70" aria-hidden="true" />
+              </button>
             )}
           </div>
         </div>
@@ -145,7 +168,9 @@ const CompactSiteRow: React.FC<CompactSiteRowProps> = ({
                     {formatDistance(site.distanceMiles!)} {site.cardinal}
                   </span>
                 </span>
-                {site.los && <LosBadge los={site.los} pillOnly />}
+                {site.los && (
+                  <LosBadge los={site.los} pillOnly onExplainTerm={onExplainTerm} />
+                )}
               </>
             ) : isMobile ? (
               <span className="inline-flex items-center gap-1 rounded-md border border-sky-200 bg-sky-50/90 px-2 py-0.5 text-[11px] font-semibold text-sky-900 dark:border-sky-500/35 dark:bg-sky-950/50 dark:text-sky-200">
@@ -353,6 +378,7 @@ export const TrailRepeaterCard: React.FC<TrailRepeaterCardProps> = ({
   onEditSiteGps,
   onToggleMobileChannel,
   onDeleteImported,
+  onExplainTerm,
 }) => {
   const [showOutOfRangeSites, setShowOutOfRangeSites] = useState(false);
 
@@ -424,25 +450,52 @@ export const TrailRepeaterCard: React.FC<TrailRepeaterCardProps> = ({
                   </span>
 
                   {group.allRxOnly ? (
-                    <span className="inline-flex items-center gap-1 rounded-md border border-amber-400 bg-amber-100/90 px-1.5 py-0.5 text-[10px] font-bold text-amber-950 dark:border-amber-500/50 dark:bg-amber-500/20 dark:text-amber-300 whitespace-nowrap">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onExplainTerm('rx-only');
+                      }}
+                      title="What does RX Only mean? Tap to explain"
+                      className="inline-flex items-center gap-1 rounded-md border border-amber-400 bg-amber-100/90 px-1.5 py-0.5 text-[10px] font-bold text-amber-950 transition-colors hover:border-amber-500 hover:bg-amber-200/80 dark:border-amber-500/50 dark:bg-amber-500/20 dark:text-amber-300 dark:hover:border-amber-400 whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-500"
+                    >
                       <Volume2 className="h-3 w-3 shrink-0" aria-hidden="true" />
                       <span>RX Only · Listen Only</span>
-                    </span>
+                      <HelpCircle className="h-2.5 w-2.5 shrink-0 opacity-70" aria-hidden="true" />
+                    </button>
                   ) : group.allMobileChannels ? (
                     <span className="inline-flex items-center gap-1 rounded-md border border-sky-300 bg-sky-50 px-1.5 py-0.5 text-[10px] font-bold text-sky-900 dark:border-sky-500/40 dark:bg-sky-500/15 dark:text-sky-300 whitespace-nowrap">
                       <Compass className="h-3 w-3 shrink-0" aria-hidden="true" />
                       <span>Mobile / Trail</span>
                     </span>
                   ) : group.isStandardPair ? (
-                    <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300 whitespace-nowrap">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onExplainTerm('standard-pair');
+                      }}
+                      title="What does Standard Pair mean? Tap to explain"
+                      className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800 transition-colors hover:border-emerald-400 hover:bg-emerald-100/80 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300 dark:hover:border-emerald-400 whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-emerald-500"
+                    >
                       <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
                       <span>Standard Pair</span>
-                    </span>
+                      <HelpCircle className="h-2.5 w-2.5 shrink-0 opacity-70" aria-hidden="true" />
+                    </button>
                   ) : (
-                    <span className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-900 dark:border-amber-500/35 dark:bg-amber-500/15 dark:text-amber-300 whitespace-nowrap">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onExplainTerm('split-custom');
+                      }}
+                      title="What does Split / Custom mean? Tap to explain"
+                      className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-900 transition-colors hover:border-amber-500 hover:bg-amber-100/80 dark:border-amber-500/35 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:border-amber-400 whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-500"
+                    >
                       <Sliders className="h-3 w-3 shrink-0" aria-hidden="true" />
                       <span>Split / Custom</span>
-                    </span>
+                      <HelpCircle className="h-2.5 w-2.5 shrink-0 opacity-70" aria-hidden="true" />
+                    </button>
                   )}
                 </div>
               </div>
@@ -464,17 +517,35 @@ export const TrailRepeaterCard: React.FC<TrailRepeaterCardProps> = ({
             {group.allRxOnly ? (
               <div className="grid grid-cols-2 items-end gap-2">
                 <div className="min-w-0">
-                  <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate">
-                    RX Squelch Tone
-                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onExplainTerm('tx-rx-tone');
+                    }}
+                    title="What is an RX Squelch Tone? Tap to explain"
+                    className="inline-flex max-w-full items-center gap-1 text-[11px] font-semibold text-slate-600 underline decoration-dotted decoration-slate-400 underline-offset-2 transition-colors hover:text-amber-700 hover:decoration-amber-600 dark:text-slate-400 dark:decoration-slate-500 dark:hover:text-amber-300 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-500"
+                  >
+                    <span className="truncate">RX Squelch Tone</span>
+                    <HelpCircle className="h-3 w-3 shrink-0 opacity-75" aria-hidden="true" />
+                  </button>
                   <div className="mt-1 font-mono text-xl sm:text-2xl font-bold tabular-nums leading-none tracking-tight text-slate-950 dark:text-slate-50 whitespace-nowrap">
                     {rxDisplay}
                   </div>
                 </div>
                 <div className="min-w-0 text-right">
-                  <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate">
-                    TX Status
-                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onExplainTerm('rx-only');
+                    }}
+                    title="What does RX Only / Listen Only mean? Tap to explain"
+                    className="inline-flex max-w-full items-center justify-end gap-1 text-[11px] font-semibold text-slate-600 underline decoration-dotted decoration-slate-400 underline-offset-2 transition-colors hover:text-amber-700 hover:decoration-amber-600 dark:text-slate-400 dark:decoration-slate-500 dark:hover:text-amber-300 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-500"
+                  >
+                    <span className="truncate">TX Status</span>
+                    <HelpCircle className="h-3 w-3 shrink-0 opacity-75" aria-hidden="true" />
+                  </button>
                   <div className="mt-1 font-display text-lg sm:text-xl font-bold leading-none tracking-tight text-amber-700 dark:text-amber-400 whitespace-nowrap">
                     Listen Only
                   </div>
@@ -483,9 +554,20 @@ export const TrailRepeaterCard: React.FC<TrailRepeaterCardProps> = ({
             ) : sameTone ? (
               <div className="grid grid-cols-2 items-end gap-2">
                 <div className="min-w-0">
-                  <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate">
-                    {group.txToneType === 'DCS' ? 'TX & RX Digital Code' : 'TX & RX CTCSS Tone'}
-                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onExplainTerm('tx-rx-tone');
+                    }}
+                    title="What is a TX / RX Tone? Tap to explain"
+                    className="inline-flex max-w-full items-center gap-1 text-[11px] font-semibold text-slate-600 underline decoration-dotted decoration-slate-400 underline-offset-2 transition-colors hover:text-amber-700 hover:decoration-amber-600 dark:text-slate-400 dark:decoration-slate-500 dark:hover:text-amber-300 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-500"
+                  >
+                    <span className="truncate">
+                      {group.txToneType === 'DCS' ? 'TX & RX Digital Code' : 'TX & RX CTCSS Tone'}
+                    </span>
+                    <HelpCircle className="h-3 w-3 shrink-0 opacity-75" aria-hidden="true" />
+                  </button>
                   <div className="mt-1 font-mono text-xl sm:text-2xl font-bold tabular-nums leading-none tracking-tight text-slate-950 dark:text-slate-50 whitespace-nowrap">
                     {txDisplay}
                   </div>
@@ -493,18 +575,36 @@ export const TrailRepeaterCard: React.FC<TrailRepeaterCardProps> = ({
                 <div className="min-w-0 text-right">
                   {privacyCode ? (
                     <>
-                      <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate">
-                        GMRS Code
-                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onExplainTerm('privacy-code');
+                        }}
+                        title="What is a GMRS Privacy Code? Tap to explain"
+                        className="inline-flex max-w-full items-center justify-end gap-1 text-[11px] font-semibold text-slate-600 underline decoration-dotted decoration-slate-400 underline-offset-2 transition-colors hover:text-amber-700 hover:decoration-amber-600 dark:text-slate-400 dark:decoration-slate-500 dark:hover:text-amber-300 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-500"
+                      >
+                        <span className="truncate">Privacy Code</span>
+                        <HelpCircle className="h-3 w-3 shrink-0 opacity-75" aria-hidden="true" />
+                      </button>
                       <div className="mt-1 font-display text-lg sm:text-xl font-bold leading-none tracking-tight text-amber-700 dark:text-amber-400 whitespace-nowrap">
                         {privacyCode}
                       </div>
                     </>
                   ) : (
                     <>
-                      <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate">
-                        Mode
-                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onExplainTerm('tx-rx-tone');
+                        }}
+                        title="What is Carrier Open / Digital Squelch? Tap to explain"
+                        className="inline-flex max-w-full items-center justify-end gap-1 text-[11px] font-semibold text-slate-600 underline decoration-dotted decoration-slate-400 underline-offset-2 transition-colors hover:text-amber-700 hover:decoration-amber-600 dark:text-slate-400 dark:decoration-slate-500 dark:hover:text-amber-300 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-500"
+                      >
+                        <span className="truncate">Tone Mode</span>
+                        <HelpCircle className="h-3 w-3 shrink-0 opacity-75" aria-hidden="true" />
+                      </button>
                       <div className="mt-1 font-display text-lg sm:text-xl font-bold leading-none tracking-tight text-slate-700 dark:text-slate-300 whitespace-nowrap">
                         {group.txToneType === 'DCS' ? 'Digital Squelch' : 'Carrier Open'}
                       </div>
@@ -515,17 +615,35 @@ export const TrailRepeaterCard: React.FC<TrailRepeaterCardProps> = ({
             ) : (
               <div className="grid grid-cols-2 items-end gap-2">
                 <div className="min-w-0">
-                  <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate">
-                    TX Tone (Uplink)
-                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onExplainTerm('tx-rx-tone');
+                    }}
+                    title="What is TX Tone (Uplink)? Tap to explain"
+                    className="inline-flex max-w-full items-center gap-1 text-[11px] font-semibold text-slate-600 underline decoration-dotted decoration-slate-400 underline-offset-2 transition-colors hover:text-amber-700 hover:decoration-amber-600 dark:text-slate-400 dark:decoration-slate-500 dark:hover:text-amber-300 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-500"
+                  >
+                    <span className="truncate">TX Tone (Uplink)</span>
+                    <HelpCircle className="h-3 w-3 shrink-0 opacity-75" aria-hidden="true" />
+                  </button>
                   <div className="mt-1 font-mono text-xl sm:text-2xl font-bold tabular-nums leading-none text-slate-950 dark:text-slate-50 whitespace-nowrap">
                     {txDisplay}
                   </div>
                 </div>
                 <div className="min-w-0 border-l border-slate-200 pl-3 dark:border-slate-800">
-                  <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate">
-                    RX Tone (Downlink)
-                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onExplainTerm('tx-rx-tone');
+                    }}
+                    title="What is RX Tone (Downlink)? Tap to explain"
+                    className="inline-flex max-w-full items-center gap-1 text-[11px] font-semibold text-slate-600 underline decoration-dotted decoration-slate-400 underline-offset-2 transition-colors hover:text-amber-700 hover:decoration-amber-600 dark:text-slate-400 dark:decoration-slate-500 dark:hover:text-amber-300 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-500"
+                  >
+                    <span className="truncate">RX Tone (Downlink)</span>
+                    <HelpCircle className="h-3 w-3 shrink-0 opacity-75" aria-hidden="true" />
+                  </button>
                   <div className="mt-1 font-mono text-xl sm:text-2xl font-bold tabular-nums leading-none text-slate-950 dark:text-slate-50 whitespace-nowrap">
                     {rxDisplay}
                   </div>
@@ -588,6 +706,7 @@ export const TrailRepeaterCard: React.FC<TrailRepeaterCardProps> = ({
                   onEditSiteGps={onEditSiteGps}
                   onToggleMobileChannel={onToggleMobileChannel}
                   onDeleteImported={onDeleteImported}
+                  onExplainTerm={onExplainTerm}
                 />
               ))}
             </ul>
@@ -629,6 +748,7 @@ export const TrailRepeaterCard: React.FC<TrailRepeaterCardProps> = ({
                         onEditSiteGps={onEditSiteGps}
                         onToggleMobileChannel={onToggleMobileChannel}
                         onDeleteImported={onDeleteImported}
+                        onExplainTerm={onExplainTerm}
                       />
                     ))}
                   </ul>

@@ -1,18 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CloudRain, Compass, List, Map as MapIcon, MapPin, RotateCcw, Upload } from 'lucide-react';
+import { CloudRain, Compass, List, Map as MapIcon, MapPin, Plus, RotateCcw, Upload } from 'lucide-react';
 import { CommunityLeaderboardModal } from './components/CommunityLeaderboardModal';
 import { CommunitySubmissionModal } from './components/CommunitySubmissionModal';
 import { CsvImportModal } from './components/CsvImportModal';
 import { EditSiteGpsModal, type SiteGpsUpdate } from './components/EditSiteGpsModal';
 import { FrequencyFilterBar } from './components/FrequencyFilterBar';
+import { GmrsGlossaryModal } from './components/GmrsGlossaryModal';
 import { HeaderBar } from './components/HeaderBar';
 import { OfflineBanner } from './components/OfflineBanner';
 import { OfflineShareModal } from './components/OfflineShareModal';
+import {
+  loadHasCompletedOnboarding,
+  OnboardingWizardModal,
+} from './components/OnboardingWizardModal';
 import { RadioProfileBar } from './components/RadioProfileBar';
 import { RepeaterMapView } from './components/RepeaterMapView';
 import { SettingsModal } from './components/SettingsModal';
 import { TrailRepeaterCard } from './components/TrailRepeaterCard';
 import { WeatherTabView } from './components/WeatherTabView';
+import type { GmrsTermId } from './data/gmrsGlossary';
 import {
   getPackById,
   inferPackIdFromRepeaterId,
@@ -200,6 +206,10 @@ export default function App() {
   );
   const [editingSite, setEditingSite] = useState<Repeater | null>(null);
   const [sharingGroup, setSharingGroup] = useState<ChannelSetupGroup | null>(null);
+  const [activeGlossaryTerm, setActiveGlossaryTerm] = useState<GmrsTermId | null>(null);
+  const [isOnboardingOpen, setIsOnboardingOpen] = useState<boolean>(
+    () => !loadHasCompletedOnboarding()
+  );
 
   const { resolvedTheme } = useThemeEngine(themeMode);
 
@@ -1083,14 +1093,7 @@ export default function App() {
   return (
     <div className="min-h-screen flex flex-col bg-[#F4F5F7] text-slate-900 dark:bg-[#0B0D10] dark:text-slate-100">
       <HeaderBar
-        onOpenAddRepeater={() => setSubmissionDraft({ kind: 'new-repeater' })}
         onOpenSettings={() => setIsSettingsOpen(true)}
-        onOpenLeaderboard={() => {
-          setIsLeaderboardOpen(true);
-          if (typeof navigator === 'undefined' || navigator.onLine) {
-            void refreshCommunityData();
-          }
-        }}
         pendingSubmissionCount={pendingSubmissions.length}
       />
 
@@ -1282,6 +1285,7 @@ export default function App() {
         {activeView === 'weather' ? (
           <WeatherTabView
             onShareNoaaWeather={(wx) => setSharingGroup(buildNoaaWeatherShareGroup(wx))}
+            onExplainTerm={setActiveGlossaryTerm}
           />
         ) : !dbLoaded ? (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -1300,34 +1304,53 @@ export default function App() {
             channelLabelMode={channelLabelMode}
             onOpenOfflineShare={(grp) => setSharingGroup(grp)}
             onEditSiteGps={(site) => setEditingSite(site)}
+            onExplainTerm={setActiveGlossaryTerm}
           />
         ) : groupedSetups.length > 0 ? (
-          <section
-            aria-label="Grouped GMRS channel setups sorted by closest site"
-            className="grid grid-cols-1 items-stretch gap-4 md:grid-cols-2 xl:grid-cols-3"
-          >
-            {groupedSetups.map((group, index) => (
-              <TrailRepeaterCard
-                key={group.groupKey}
-                group={group}
-                channelLabelMode={channelLabelMode}
-                rigActivityMode={rigActivityMode}
-                isNearest={
-                  index === 0 &&
-                  group.closestDistanceMiles !== null &&
-                  selectedChannelKey === 'all' &&
-                  selectedTone === 'all' &&
-                  !searchQuery &&
-                  !needsGpsOnly &&
-                  channelTypeFilter !== 'mobile'
-                }
-                onOpenOfflineShare={(grp) => setSharingGroup(grp)}
-                onEditSiteGps={(site) => setEditingSite(site)}
-                onToggleMobileChannel={handleToggleMobileChannel}
-                onDeleteImported={handleDeleteImported}
-              />
-            ))}
-          </section>
+          <div className="space-y-4">
+            <section
+              aria-label="Grouped GMRS channel setups sorted by closest site"
+              className="grid grid-cols-1 items-stretch gap-4 md:grid-cols-2 xl:grid-cols-3"
+            >
+              {groupedSetups.map((group, index) => (
+                <TrailRepeaterCard
+                  key={group.groupKey}
+                  group={group}
+                  channelLabelMode={channelLabelMode}
+                  rigActivityMode={rigActivityMode}
+                  isNearest={
+                    index === 0 &&
+                    group.closestDistanceMiles !== null &&
+                    selectedChannelKey === 'all' &&
+                    selectedTone === 'all' &&
+                    !searchQuery &&
+                    !needsGpsOnly &&
+                    channelTypeFilter !== 'mobile'
+                  }
+                  onOpenOfflineShare={(grp) => setSharingGroup(grp)}
+                  onEditSiteGps={(site) => setEditingSite(site)}
+                  onToggleMobileChannel={handleToggleMobileChannel}
+                  onDeleteImported={handleDeleteImported}
+                  onExplainTerm={setActiveGlossaryTerm}
+                />
+              ))}
+            </section>
+
+            {/* Subtle Secondary "+ Add Single Repeater" Card at Bottom of List View */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-dashed border-slate-300 bg-white/80 px-4 py-3.5 dark:border-slate-700/80 dark:bg-[#14181F]/80">
+              <p className="text-xs sm:text-sm font-medium text-slate-600 dark:text-slate-300">
+                Don&apos;t see a repeater near you?
+              </p>
+              <button
+                type="button"
+                onClick={() => setSubmissionDraft({ kind: 'new-repeater' })}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2 text-xs sm:text-sm font-bold text-slate-900 transition-colors hover:border-amber-400 hover:bg-amber-50 hover:text-amber-950 dark:border-slate-700 dark:bg-[#1B212C] dark:text-slate-100 dark:hover:border-amber-500/60 dark:hover:bg-[#222936] whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-500"
+              >
+                <Plus className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                <span>Add Single Repeater</span>
+              </button>
+            </div>
+          </div>
         ) : (
           <div className="flex flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white px-6 py-12 text-center dark:border-slate-800 dark:bg-[#14181F]">
             <Compass
@@ -1417,6 +1440,22 @@ export default function App() {
                 </button>
               </>
             )}
+
+            <div className="mt-6 w-full max-w-md border-t border-dashed border-slate-200 pt-4 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setSubmissionDraft({ kind: 'new-repeater' })}
+                className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-4 py-2 text-xs sm:text-sm font-semibold text-slate-800 transition-colors hover:border-amber-400 hover:bg-amber-50 hover:text-amber-950 dark:border-slate-700 dark:bg-[#1B212C] dark:text-slate-200 dark:hover:border-amber-500/60 dark:hover:bg-[#222936] cursor-pointer"
+              >
+                <span className="text-slate-500 dark:text-slate-400 font-normal">
+                  Don&apos;t see a repeater near you?
+                </span>
+                <span className="inline-flex items-center gap-1 font-bold text-slate-950 dark:text-amber-400">
+                  <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Add Single Repeater</span>
+                </span>
+              </button>
+            </div>
           </div>
         )}
       </main>
@@ -1457,6 +1496,7 @@ export default function App() {
             void refreshCommunityData();
           }
         }}
+        onOpenOnboardingWizard={() => setIsOnboardingOpen(true)}
         repeaters={allMergedRepeaters}
         recentlyDeleted={recentlyDeleted}
         onOpenCsvImport={() => setIsImportOpen(true)}
@@ -1527,6 +1567,47 @@ export default function App() {
         channelLabelMode={channelLabelMode}
         rigActivityMode={rigActivityMode}
         onClose={() => setSharingGroup(null)}
+      />
+
+      <GmrsGlossaryModal
+        activeTermId={activeGlossaryTerm}
+        onSelectTerm={setActiveGlossaryTerm}
+        onClose={() => setActiveGlossaryTerm(null)}
+      />
+
+      <OnboardingWizardModal
+        isOpen={isOnboardingOpen}
+        initialChannelLabelMode={channelLabelMode}
+        initialRigActivityMode={rigActivityMode}
+        initialContributorHandle={contributorHandle}
+        onComplete={({
+          channelLabelMode: nextLabelMode,
+          rigActivityMode: nextRigMode,
+          contributorHandle: nextHandle,
+          enableLiveGps,
+        }) => {
+          setChannelLabelMode(nextLabelMode);
+          setRigActivityMode(nextRigMode);
+          if (nextHandle !== contributorHandle) {
+            handleSaveContributorHandle(nextHandle);
+          }
+          setIsOnboardingOpen(false);
+          if (enableLiveGps) {
+            requestLiveGps();
+          }
+        }}
+        onSkip={({
+          channelLabelMode: nextLabelMode,
+          rigActivityMode: nextRigMode,
+          contributorHandle: nextHandle,
+        }) => {
+          setChannelLabelMode(nextLabelMode);
+          setRigActivityMode(nextRigMode);
+          if (nextHandle !== contributorHandle) {
+            handleSaveContributorHandle(nextHandle);
+          }
+          setIsOnboardingOpen(false);
+        }}
       />
     </div>
   );

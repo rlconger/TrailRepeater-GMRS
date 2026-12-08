@@ -5,14 +5,17 @@ import {
   CheckCircle2,
   Crosshair,
   Download,
+  HelpCircle,
   Layers,
   Maximize2,
   Navigation,
   Pencil,
   Radio,
   Share2,
+  Volume2,
   X,
 } from 'lucide-react';
+import type { GmrsTermId } from '../data/gmrsGlossary';
 import type {
   ChannelLabelMode,
   ChannelSetupGroup,
@@ -142,6 +145,7 @@ interface RepeaterMapViewProps {
   channelLabelMode: ChannelLabelMode;
   onOpenOfflineShare: (group: ChannelSetupGroup) => void;
   onEditSiteGps: (site: Repeater) => void;
+  onExplainTerm: (termId: GmrsTermId) => void;
 }
 
 export const RepeaterMapView: React.FC<RepeaterMapViewProps> = ({
@@ -151,6 +155,7 @@ export const RepeaterMapView: React.FC<RepeaterMapViewProps> = ({
   channelLabelMode,
   onOpenOfflineShare,
   onEditSiteGps,
+  onExplainTerm,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -641,7 +646,7 @@ export const RepeaterMapView: React.FC<RepeaterMapViewProps> = ({
           <div className="absolute bottom-3 left-3 right-3 z-[450] mx-auto max-w-xl rounded-2xl border border-slate-300 bg-white/98 p-4 shadow-2xl backdrop-blur-md dark:border-slate-700 dark:bg-[#14181F]/98">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
-                <div className="flex flex-wrap items-baseline gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <h3 className="text-base sm:text-lg font-bold text-slate-950 dark:text-slate-50">
                     {selectedRepeater.siteName}
                   </h3>
@@ -649,6 +654,34 @@ export const RepeaterMapView: React.FC<RepeaterMapViewProps> = ({
                     <span className="font-mono text-xs font-bold text-slate-600 dark:text-slate-400">
                       {selectedRepeater.callsign}
                     </span>
+                  )}
+                  {selectedRepeater.isRxOnly ? (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onExplainTerm('rx-only');
+                      }}
+                      title="What does RX Only mean? Tap to explain"
+                      className="inline-flex items-center gap-1 rounded-md border border-amber-400 bg-amber-100/90 px-1.5 py-0.5 text-[10px] font-bold text-amber-950 transition-colors hover:border-amber-500 hover:bg-amber-200/80 dark:border-amber-500/50 dark:bg-amber-500/20 dark:text-amber-300 cursor-pointer"
+                    >
+                      <Volume2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      <span>RX Only</span>
+                      <HelpCircle className="h-2.5 w-2.5 shrink-0 opacity-70" aria-hidden="true" />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onExplainTerm('tx-rx');
+                      }}
+                      title="What does TX / RX mean? Tap to explain"
+                      className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800 transition-colors hover:border-emerald-400 hover:bg-emerald-100/80 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300 cursor-pointer"
+                    >
+                      <span>TX / RX</span>
+                      <HelpCircle className="h-2.5 w-2.5 shrink-0 opacity-70" aria-hidden="true" />
+                    </button>
                   )}
                   {typeof selectedRepeater.memoryChannel === 'number' && (
                     <span className="inline-flex items-center gap-1 rounded-md border border-sky-200 bg-sky-50 px-1.5 py-0.5 font-mono text-[11px] font-bold text-sky-900 dark:border-sky-500/35 dark:bg-sky-500/15 dark:text-sky-300">
@@ -668,24 +701,35 @@ export const RepeaterMapView: React.FC<RepeaterMapViewProps> = ({
                   <span aria-hidden="true" className="text-slate-400">
                     ·
                   </span>
-                  <span className="font-mono text-sm font-bold tabular-nums text-slate-950 dark:text-slate-50">
-                    {normalizeToneFilterKey(selectedRepeater.txTone, selectedRepeater.txToneType) ===
-                    normalizeToneFilterKey(selectedRepeater.rxTone, selectedRepeater.rxToneType)
-                      ? `Tone ${formatToneDisplay(
-                          selectedRepeater.txTone,
-                          selectedRepeater.txToneType,
-                          selectedRepeater.dtcsPolarity
-                        )}`
-                      : `TX ${formatToneDisplay(
-                          selectedRepeater.txTone,
-                          selectedRepeater.txToneType,
-                          selectedRepeater.dtcsPolarity
-                        )} / RX ${formatToneDisplay(
-                          selectedRepeater.rxTone,
-                          selectedRepeater.rxToneType,
-                          selectedRepeater.dtcsPolarity
-                        )}`}
-                  </span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onExplainTerm('tx-rx-tone');
+                    }}
+                    title="What is a TX / RX Tone? Tap to explain"
+                    className="inline-flex items-center gap-1 font-mono text-sm font-bold tabular-nums text-slate-950 underline decoration-dotted decoration-slate-400 underline-offset-2 transition-colors hover:text-amber-700 hover:decoration-amber-600 dark:text-slate-50 dark:decoration-slate-500 dark:hover:text-amber-300 cursor-pointer"
+                  >
+                    <span>
+                      {normalizeToneFilterKey(selectedRepeater.txTone, selectedRepeater.txToneType) ===
+                      normalizeToneFilterKey(selectedRepeater.rxTone, selectedRepeater.rxToneType)
+                        ? `Tone ${formatToneDisplay(
+                            selectedRepeater.txTone,
+                            selectedRepeater.txToneType,
+                            selectedRepeater.dtcsPolarity
+                          )}`
+                        : `TX ${formatToneDisplay(
+                            selectedRepeater.txTone,
+                            selectedRepeater.txToneType,
+                            selectedRepeater.dtcsPolarity
+                          )} / RX ${formatToneDisplay(
+                            selectedRepeater.rxTone,
+                            selectedRepeater.rxToneType,
+                            selectedRepeater.dtcsPolarity
+                          )}`}
+                    </span>
+                    <HelpCircle className="h-3.5 w-3.5 shrink-0 opacity-70" aria-hidden="true" />
+                  </button>
                 </div>
               </div>
 
@@ -734,7 +778,11 @@ export const RepeaterMapView: React.FC<RepeaterMapViewProps> = ({
             {/* LOS Viability Badge */}
             {selectedRepeater.los && (
               <div className="mt-2">
-                <LosBadge los={selectedRepeater.los} compact />
+                <LosBadge
+                  los={selectedRepeater.los}
+                  compact
+                  onExplainTerm={onExplainTerm}
+                />
               </div>
             )}
 

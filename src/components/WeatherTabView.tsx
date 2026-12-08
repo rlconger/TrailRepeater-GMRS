@@ -1,5 +1,6 @@
 import React from 'react';
-import { CloudRain, QrCode, Volume2 } from 'lucide-react';
+import { CloudRain, HelpCircle, QrCode, Volume2 } from 'lucide-react';
+import type { GmrsTermId } from '../data/gmrsGlossary';
 import {
   NOAA_WEATHER_CHANNELS,
   type NoaaWeatherChannel,
@@ -7,10 +8,12 @@ import {
 
 interface WeatherTabViewProps {
   onShareNoaaWeather: (wx: NoaaWeatherChannel) => void;
+  onExplainTerm: (termId: GmrsTermId) => void;
 }
 
 export const WeatherTabView: React.FC<WeatherTabViewProps> = ({
   onShareNoaaWeather,
+  onExplainTerm,
 }) => {
   return (
     <section aria-label="NOAA Weather Radio channels WX 1 through WX 7" className="space-y-4">
@@ -32,10 +35,19 @@ export const WeatherTabView: React.FC<WeatherTabViewProps> = ({
             </p>
           </div>
         </div>
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-400 bg-amber-100/90 px-2.5 py-1 text-xs font-bold text-amber-950 dark:border-amber-500/50 dark:bg-amber-500/20 dark:text-amber-300 whitespace-nowrap">
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onExplainTerm('rx-only');
+          }}
+          title="What does RX Only mean? Tap to explain"
+          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-400 bg-amber-100/90 px-2.5 py-1 text-xs font-bold text-amber-950 transition-colors hover:border-amber-500 hover:bg-amber-200/80 dark:border-amber-500/50 dark:bg-amber-500/20 dark:text-amber-300 dark:hover:border-amber-400 whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-500"
+        >
           <Volume2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>RX Only · No Tone (CSQ)</span>
-        </span>
+          <HelpCircle className="h-3 w-3 shrink-0 opacity-70" aria-hidden="true" />
+        </button>
       </div>
 
       {/* Large Glove-Friendly WX 1–7 Cards Grid */}
@@ -62,10 +74,19 @@ export const WeatherTabView: React.FC<WeatherTabViewProps> = ({
                   </div>
                 </div>
 
-                <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-amber-400 bg-amber-100/90 px-2 py-1 text-[11px] font-bold text-amber-950 dark:border-amber-500/50 dark:bg-amber-500/20 dark:text-amber-300 whitespace-nowrap">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onExplainTerm('rx-only');
+                  }}
+                  title="What does RX Only mean? Tap to explain"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-amber-400 bg-amber-100/90 px-2 py-1 text-[11px] font-bold text-amber-950 transition-colors hover:border-amber-500 hover:bg-amber-200/80 dark:border-amber-500/50 dark:bg-amber-500/20 dark:text-amber-300 dark:hover:border-amber-400 whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-500"
+                >
                   <Volume2 className="h-3 w-3 shrink-0" aria-hidden="true" />
                   <span>RX Only</span>
-                </span>
+                  <HelpCircle className="h-2.5 w-2.5 shrink-0 opacity-70" aria-hidden="true" />
+                </button>
               </div>
 
               {/* Large Frequency Readout */}
@@ -77,9 +98,18 @@ export const WeatherTabView: React.FC<WeatherTabViewProps> = ({
                   {wx.freq.toFixed(3)} MHz
                 </div>
                 <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center gap-1 rounded-md border border-amber-300/80 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-300 whitespace-nowrap">
-                    RX Only · No Tone (CSQ)
-                  </span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onExplainTerm('tx-rx-tone');
+                    }}
+                    title="What does No Tone (CSQ) mean? Tap to explain"
+                    className="inline-flex items-center gap-1 rounded-md border border-amber-300/80 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-900 transition-colors hover:border-amber-500 hover:bg-amber-100/80 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:border-amber-400 whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-500"
+                  >
+                    <span>RX Only · No Tone (CSQ)</span>
+                    <HelpCircle className="h-2.5 w-2.5 shrink-0 opacity-70" aria-hidden="true" />
+                  </button>
                   <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
                     Transmit disabled
                   </span>
