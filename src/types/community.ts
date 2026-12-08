@@ -11,6 +11,7 @@ export interface CommunitySubmission {
   kind: SubmissionKind;
   contributorDeviceId: string;
   contributorHandle: string;
+  callsign?: string;
   repeaterName: string;
   stateRegion: string;
   outputFreq: number;
@@ -30,6 +31,7 @@ export interface CommunitySubmission {
 
 export interface SubmissionDraftPrefill {
   kind: SubmissionKind;
+  callsign?: string;
   repeaterName?: string;
   stateRegion?: string;
   outputFreq?: number;
@@ -63,5 +65,11 @@ export interface LeaderboardEntry {
 export interface CommunitySubmitResult {
   submission: CommunitySubmission;
   syncedToSupabase: boolean;
+  errorMessage?: string;
+}
+
+export interface OutboxSyncResult {
+  syncedCount: number;
+  remainingCount: number;
   errorMessage?: string;
 }

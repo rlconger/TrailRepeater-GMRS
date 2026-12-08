@@ -1,11 +1,13 @@
 import React, { useRef, useState } from 'react';
 import {
+  AlertCircle,
   CheckCircle2,
   CloudOff,
   Database,
   Download,
   FileSpreadsheet,
   Globe,
+  Loader2,
   MapPin,
   Moon,
   Radio,
@@ -19,6 +21,7 @@ import {
   Trash2,
   Trophy,
   Upload,
+  UploadCloud,
   X,
 } from 'lucide-react';
 import { WESTERN_US_PACKS } from '../data/regionalPacks';
@@ -54,6 +57,10 @@ interface SettingsModalProps {
   onToggleRegionalPack: (packId: RegionalPackId) => Promise<void>;
   contributorHandle: string;
   pendingSubmissionCount: number;
+  syncingOutbox: boolean;
+  outboxSyncError: string | null;
+  outboxSyncSuccess: string | null;
+  onSyncPendingNow: () => void;
   onOpenCommunitySubmit: () => void;
   onOpenLeaderboard: () => void;
   repeaters: Repeater[];
@@ -155,6 +162,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onToggleRegionalPack,
   contributorHandle,
   pendingSubmissionCount,
+  syncingOutbox,
+  outboxSyncError,
+  outboxSyncSuccess,
+  onSyncPendingNow,
   onOpenCommunitySubmit,
   onOpenLeaderboard,
   repeaters,
@@ -800,10 +811,64 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {pendingSubmissionCount > 0 && (
                 <span className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-300">
                   <CloudOff className="h-3 w-3 shrink-0" aria-hidden="true" />
-                  <span>{pendingSubmissionCount} Pending — Will sync when online</span>
+                  <span>{pendingSubmissionCount} Pending</span>
                 </span>
               )}
             </div>
+
+            {pendingSubmissionCount > 0 && (
+              <div className="rounded-xl border border-amber-300 bg-amber-50/75 p-3 space-y-2.5 dark:border-amber-500/45 dark:bg-amber-950/25">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-amber-950 dark:text-amber-200">
+                      {pendingSubmissionCount} queued{' '}
+                      {pendingSubmissionCount === 1 ? 'submission' : 'submissions'} waiting to upload
+                    </p>
+                    <p className="text-[11px] text-amber-900/80 dark:text-amber-300/80">
+                      Tap Sync Now to upload directly to Supabase right now.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onSyncPendingNow}
+                    disabled={syncingOutbox}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-60 cursor-pointer shrink-0"
+                  >
+                    {syncingOutbox ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin shrink-0" aria-hidden="true" />
+                        <span>Syncing...</span>
+                      </>
+                    ) : (
+                      <>
+                        <UploadCloud className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span>Sync Now</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {outboxSyncError && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs font-semibold text-red-800 dark:border-red-500/45 dark:bg-red-950/45 dark:text-red-300"
+                  >
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span className="break-words">{outboxSyncError}</span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {outboxSyncSuccess && (
+              <div
+                role="status"
+                className="flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-xs font-bold text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-950/35 dark:text-emerald-300"
+              >
+                <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{outboxSyncSuccess}</span>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <button

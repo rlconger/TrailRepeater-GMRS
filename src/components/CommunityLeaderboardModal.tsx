@@ -1,10 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertCircle,
   Award,
   Check,
+  CheckCircle2,
   CloudOff,
   Copy,
   ExternalLink,
+  Loader2,
   Mail,
   PlusCircle,
   RefreshCw,
@@ -33,6 +36,8 @@ interface CommunityLeaderboardModalProps {
   pendingSubmissions: CommunitySubmission[];
   submittedHistory: CommunitySubmission[];
   syncingOutbox: boolean;
+  outboxSyncError: string | null;
+  outboxSyncSuccess: string | null;
   onSyncPendingNow: () => void;
   onOpenNewSubmission: () => void;
   onClearPendingSubmission: (id: string) => void;
@@ -50,6 +55,8 @@ export const CommunityLeaderboardModal: React.FC<CommunityLeaderboardModalProps>
   pendingSubmissions,
   submittedHistory,
   syncingOutbox,
+  outboxSyncError,
+  outboxSyncSuccess,
   onSyncPendingNow,
   onOpenNewSubmission,
   onClearPendingSubmission,
@@ -221,6 +228,16 @@ export const CommunityLeaderboardModal: React.FC<CommunityLeaderboardModalProps>
             </div>
           </section>
 
+          {outboxSyncSuccess && (
+            <div
+              role="status"
+              className="flex items-center gap-2 rounded-2xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-xs font-bold text-emerald-900 dark:border-emerald-500/45 dark:bg-emerald-950/35 dark:text-emerald-300"
+            >
+              <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{outboxSyncSuccess}</span>
+            </div>
+          )}
+
           {/* Pending Offline Outbox Queue (if any) */}
           {pendingSubmissions.length > 0 && (
             <section
@@ -234,29 +251,33 @@ export const CommunityLeaderboardModal: React.FC<CommunityLeaderboardModalProps>
                     aria-hidden="true"
                   />
                   <span className="text-xs sm:text-sm font-bold text-slate-950 dark:text-slate-100">
-                    {pendingSubmissions.length} Pending — Will sync when online
+                    {pendingSubmissions.length} Pending — Ready to sync
                   </span>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {isOnline && (
-                    <button
-                      type="button"
-                      onClick={onSyncPendingNow}
-                      disabled={syncingOutbox}
-                      className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
-                    >
-                      <UploadCloud
-                        className={`h-3.5 w-3.5 ${syncingOutbox ? 'animate-pulse' : ''}`}
-                        aria-hidden="true"
-                      />
-                      <span>{syncingOutbox ? 'Syncing...' : 'Sync Now'}</span>
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={onSyncPendingNow}
+                    disabled={syncingOutbox}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
+                  >
+                    {syncingOutbox ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                        <span>Syncing...</span>
+                      </>
+                    ) : (
+                      <>
+                        <UploadCloud className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Sync Now</span>
+                      </>
+                    )}
+                  </button>
                   <button
                     type="button"
                     onClick={handleCopyAllPending}
-                    className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-slate-800 dark:bg-amber-500 dark:text-slate-950 cursor-pointer"
+                    className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-slate-800 dark:bg-amber-500 dark:text-slate-950 cursor-pointer"
                   >
                     {copiedQueue ? (
                       <>
@@ -272,7 +293,7 @@ export const CommunityLeaderboardModal: React.FC<CommunityLeaderboardModalProps>
                   </button>
                   <a
                     href={buildSubmissionMailtoHref(pendingSubmissions)}
-                    className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-[11px] font-bold text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-[#1B212C] dark:text-slate-100"
+                    className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-[11px] font-bold text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-[#1B212C] dark:text-slate-100"
                   >
                     <Mail className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Email</span>
@@ -281,13 +302,28 @@ export const CommunityLeaderboardModal: React.FC<CommunityLeaderboardModalProps>
                     href={buildGitHubIssueHref(pendingSubmissions)}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-[11px] font-bold text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-[#1B212C] dark:text-slate-100"
+                    className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-[11px] font-bold text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-[#1B212C] dark:text-slate-100"
                   >
                     <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>GitHub</span>
                   </a>
                 </div>
               </div>
+
+              {outboxSyncError && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded-xl border border-red-300 bg-red-50 px-3 py-2.5 text-xs font-semibold text-red-800 dark:border-red-500/45 dark:bg-red-950/45 dark:text-red-300"
+                >
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  <div className="min-w-0 break-words">
+                    <div className="font-bold">Supabase Sync Error:</div>
+                    <div className="mt-0.5 font-mono text-[11px] font-normal leading-relaxed">
+                      {outboxSyncError}
+                    </div>
+                  </div>
+                </div>
+              )}
 
               <ul className="divide-y divide-slate-100 dark:divide-slate-800">
                 {pendingSubmissions.map((item) => (

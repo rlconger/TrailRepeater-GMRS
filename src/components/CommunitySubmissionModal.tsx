@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertCircle,
   Check,
   CheckCircle2,
   CloudOff,
@@ -11,12 +12,14 @@ import {
   Radio,
   Send,
   Trophy,
+  UploadCloud,
   Volume2,
   X,
 } from 'lucide-react';
 import type {
   CommunitySubmission,
   CommunitySubmitResult,
+  OutboxSyncResult,
   SubmissionAccessStatus,
   SubmissionDraftPrefill,
 } from '../types/community';
@@ -34,6 +37,11 @@ interface CommunitySubmissionModalProps {
   prefill: SubmissionDraftPrefill | null;
   contributorHandle: string;
   onSaveContributorHandle: (handle: string) => void;
+  pendingSubmissionCount: number;
+  syncingOutbox: boolean;
+  outboxSyncError: string | null;
+  outboxSyncSuccess: string | null;
+  onSyncPendingNow: () => Promise<OutboxSyncResult>;
   onClose: () => void;
   onSubmitRepeater: (
     submission: CommunitySubmission,
@@ -80,6 +88,11 @@ export const CommunitySubmissionModal: React.FC<CommunitySubmissionModalProps> =
   prefill,
   contributorHandle,
   onSaveContributorHandle,
+  pendingSubmissionCount,
+  syncingOutbox,
+  outboxSyncError,
+  outboxSyncSuccess,
+  onSyncPendingNow,
   onClose,
   onSubmitRepeater,
 }) => {
@@ -178,9 +191,10 @@ export const CommunitySubmissionModal: React.FC<CommunitySubmissionModalProps> =
     const cleanedHandle = handle.trim();
     const cleanedName = repeaterName.trim();
     const cleanedRegion = stateRegion.trim();
-    const parsedFreq = Number.parseFloat(outputFreqStr);
+    const cleanNum = (raw: string) => raw.replace(/mhz|°|deg|,|\s+/gi, '').trim();
+    const parsedFreq = Number.parseFloat(cleanNum(outputFreqStr));
     const parsedOffset =
-      accessStatus === 'rx-only' ? 0 : Number.parseFloat(offsetStr) || 0;
+      accessStatus === 'rx-only' ? 0 : Number.parseFloat(cleanNum(offsetStr)) || 0;
 
     if (!cleanedHandle) {
       setError('Enter your GMRS Callsign or Trail Handle so we can credit your submission.');
@@ -202,8 +216,8 @@ export const CommunitySubmissionModal: React.FC<CommunitySubmissionModalProps> =
     let latitude: number | null = null;
     let longitude: number | null = null;
     if (latStr.trim() || lonStr.trim()) {
-      const latNum = Number.parseFloat(latStr.trim());
-      const lonNum = Number.parseFloat(lonStr.trim());
+      const latNum = Number.parseFloat(cleanNum(latStr));
+      const lonNum = Number.parseFloat(cleanNum(lonStr));
       if (
         Number.isNaN(latNum) ||
         Number.isNaN(lonNum) ||
@@ -219,7 +233,7 @@ export const CommunitySubmissionModal: React.FC<CommunitySubmissionModalProps> =
 
     let elevationFt: number | null = null;
     if (elevStr.trim()) {
-      const elevNum = Number.parseInt(elevStr.trim().replace(/,/g, ''), 10);
+      const elevNum = Number.parseInt(elevStr.replace(/ft|feet|,|\s+/gi, '').trim(), 10);
       if (Number.isNaN(elevNum) || elevNum < -500 || elevNum > 25000) {
         setError('Enter a valid elevation in feet (optional).');
         return;
@@ -237,6 +251,7 @@ export const CommunitySubmissionModal: React.FC<CommunitySubmissionModalProps> =
       kind,
       contributorDeviceId: getOrCreateContributorDeviceId(),
       contributorHandle: cleanedHandle,
+      callsign: (prefill?.callsign || cleanedHandle).trim().toUpperCase(),
       repeaterName: cleanedName,
       stateRegion: cleanedRegion,
       outputFreq: Number(parsedFreq.toFixed(4)),
@@ -260,6 +275,22 @@ export const CommunitySubmissionModal: React.FC<CommunitySubmissionModalProps> =
       setSubmitResult(result);
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleRetrySyncFromModal = async () => {
+    const res = await onSyncPendingNow();
+    if (submitResult && res.remainingCount === 0 && res.syncedCount > 0) {
+      setSubmitResult({
+        submission: { ...submitResult.submission, syncStatus: 'synced' },
+        syncedToSupabase: true,
+        errorMessage: undefined,
+      });
+    } else if (submitResult && res.errorMessage) {
+      setSubmitResult({
+        ...submitResult,
+        errorMessage: res.errorMessage,
+      });
     }
   };
 
@@ -362,13 +393,20 @@ export const CommunitySubmissionModal: React.FC<CommunitySubmissionModalProps> =
                       </>
                     )}
                   </p>
-                  {!submitResult.syncedToSupabase &&
-                    submitResult.errorMessage &&
-                    submitResult.errorMessage !== 'Offline' && (
-                      <p className="mt-1.5 text-[11px] font-medium text-amber-900/90 dark:text-amber-300/90">
-                        Sync note: {submitResult.errorMessage}
-                      </p>
-                    )}
+                  {!submitResult.syncedToSupabase && submitResult.errorMessage && (
+                    <div
+                      role="alert"
+                      className="mt-2.5 flex items-start gap-2 rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-xs font-semibold text-red-800 dark:border-red-500/45 dark:bg-red-950/50 dark:text-red-300"
+                    >
+                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                      <div className="min-w-0 break-words">
+                        <div className="font-bold">Supabase Insert Error:</div>
+                        <div className="mt-0.5 font-mono text-[11px] font-normal leading-relaxed">
+                          {submitResult.errorMessage}
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -406,12 +444,31 @@ export const CommunitySubmissionModal: React.FC<CommunitySubmissionModalProps> =
                 </button>
               </div>
             ) : (
-              /* Offline / Fallback Share Actions */
+              /* Retry Sync + Offline Fallback Share Actions */
               <div className="space-y-2.5">
                 <button
                   type="button"
+                  onClick={handleRetrySyncFromModal}
+                  disabled={syncingOutbox}
+                  className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
+                >
+                  {syncingOutbox ? (
+                    <>
+                      <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+                      <span>Syncing to Supabase...</span>
+                    </>
+                  ) : (
+                    <>
+                      <UploadCloud className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span>Sync Now / Retry Upload</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
                   onClick={handleCopyPayload}
-                  className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white hover:bg-slate-800 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400 cursor-pointer"
+                  className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white hover:bg-slate-800 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400 cursor-pointer"
                 >
                   {copiedPayload ? (
                     <>
@@ -467,6 +524,59 @@ export const CommunitySubmissionModal: React.FC<CommunitySubmissionModalProps> =
         ) : (
           <form onSubmit={handleSubmit} className="flex flex-1 flex-col overflow-hidden">
             <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3.5">
+              {pendingSubmissionCount > 0 && (
+                <div className="rounded-xl border border-amber-300 bg-amber-50/85 p-3 space-y-2 dark:border-amber-500/45 dark:bg-amber-950/30">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-bold text-amber-950 dark:text-amber-200">
+                      <CloudOff className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span>
+                        {pendingSubmissionCount} Pending{' '}
+                        {pendingSubmissionCount === 1 ? 'Submission' : 'Submissions'} in Outbox
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleRetrySyncFromModal}
+                      disabled={syncingOutbox}
+                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
+                    >
+                      {syncingOutbox ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                          <span>Syncing...</span>
+                        </>
+                      ) : (
+                        <>
+                          <UploadCloud className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Sync Now</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                  {outboxSyncError && (
+                    <div
+                      role="alert"
+                      className="flex items-start gap-1.5 rounded-lg border border-red-300 bg-red-50 px-2.5 py-2 text-xs font-semibold text-red-800 dark:border-red-500/45 dark:bg-red-950/50 dark:text-red-300"
+                    >
+                      <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span className="break-words font-mono text-[11px] font-normal">
+                        {outboxSyncError}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {outboxSyncSuccess && (
+                <div
+                  role="status"
+                  className="flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-900 dark:border-emerald-500/45 dark:bg-emerald-950/35 dark:text-emerald-300"
+                >
+                  <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{outboxSyncSuccess}</span>
+                </div>
+              )}
+
               {!isOnline && (
                 <div className="flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/35 dark:text-amber-300">
                   <CloudOff className="h-4 w-4 shrink-0" aria-hidden="true" />

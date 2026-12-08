@@ -471,6 +471,7 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
                 onClose();
                 onOpenCommunitySubmit({
                   kind: 'gps-fix',
+                  callsign: callsign.trim().toUpperCase() || site.callsign,
                   repeaterName: site.siteName,
                   stateRegion: site.region,
                   outputFreq: site.outputFreq,

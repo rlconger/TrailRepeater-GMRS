@@ -23,6 +23,7 @@ import type {
   CommunitySubmission,
   CommunitySubmitResult,
   LeaderboardEntry,
+  OutboxSyncResult,
   SubmissionDraftPrefill,
 } from './types/community';
 import type {
@@ -177,6 +178,7 @@ export default function App() {
   );
   const [syncingOutbox, setSyncingOutbox] = useState(false);
   const [syncBannerMessage, setSyncBannerMessage] = useState<string | null>(null);
+  const [outboxSyncError, setOutboxSyncError] = useState<string | null>(null);
 
   const pendingSubmissionsRef = useRef<CommunitySubmission[]>(pendingSubmissions);
   const isFlushingOutboxRef = useRef(false);
@@ -225,17 +227,36 @@ export default function App() {
     }
   }, [contributorHandle]);
 
-  const flushOfflineOutbox = useCallback(async () => {
-    if (isFlushingOutboxRef.current) return;
-    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+  const flushOfflineOutbox = useCallback(async (): Promise<OutboxSyncResult> => {
+    if (isFlushingOutboxRef.current) {
+      return {
+        syncedCount: 0,
+        remainingCount: pendingSubmissionsRef.current.length,
+      };
+    }
 
     const queued = pendingSubmissionsRef.current;
-    if (queued.length === 0) return;
+    if (queued.length === 0) {
+      setOutboxSyncError(null);
+      return { syncedCount: 0, remainingCount: 0 };
+    }
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      const offlineMsg = 'Device is offline. Connect to the internet and tap Sync Now.';
+      setOutboxSyncError(offlineMsg);
+      return {
+        syncedCount: 0,
+        remainingCount: queued.length,
+        errorMessage: offlineMsg,
+      };
+    }
 
     isFlushingOutboxRef.current = true;
     setSyncingOutbox(true);
+    setOutboxSyncError(null);
     try {
-      const { synced, remaining } = await flushPendingSubmissionsToSupabase(queued);
+      const { synced, remaining, lastError } = await flushPendingSubmissionsToSupabase(queued);
+
       if (synced.length > 0) {
         setPendingSubmissions(remaining);
         savePendingSubmissions(remaining);
@@ -253,10 +274,22 @@ export default function App() {
         await refreshCommunityData();
 
         setSyncBannerMessage(
-          `Synced ${synced.length} offline ${synced.length === 1 ? 'submission' : 'submissions'}! +${synced.length} Leaderboard ${synced.length === 1 ? 'Point' : 'Points'}`
+          `Synced ${synced.length} ${synced.length === 1 ? 'submission' : 'submissions'}! +${synced.length} Leaderboard ${synced.length === 1 ? 'Point' : 'Points'}`
         );
-        window.setTimeout(() => setSyncBannerMessage(null), 5000);
+        window.setTimeout(() => setSyncBannerMessage(null), 6000);
       }
+
+      if (remaining.length > 0 && lastError) {
+        setOutboxSyncError(lastError);
+      } else {
+        setOutboxSyncError(null);
+      }
+
+      return {
+        syncedCount: synced.length,
+        remainingCount: remaining.length,
+        errorMessage: lastError,
+      };
     } finally {
       isFlushingOutboxRef.current = false;
       setSyncingOutbox(false);
@@ -854,6 +887,13 @@ export default function App() {
       const nextPending = [finalizedSubmission, ...pendingSubmissions];
       setPendingSubmissions(nextPending);
       savePendingSubmissions(nextPending);
+      if (errorMessage) {
+        setOutboxSyncError(errorMessage);
+      }
+    } else {
+      setOutboxSyncError(null);
+      setSyncBannerMessage('Submitted! +1 Leaderboard Point');
+      window.setTimeout(() => setSyncBannerMessage(null), 6000);
     }
 
     if (alsoAddLocally) {
@@ -1351,6 +1391,12 @@ export default function App() {
         onToggleRegionalPack={handleToggleRegionalPack}
         contributorHandle={contributorHandle}
         pendingSubmissionCount={pendingSubmissions.length}
+        syncingOutbox={syncingOutbox}
+        outboxSyncError={outboxSyncError}
+        outboxSyncSuccess={syncBannerMessage}
+        onSyncPendingNow={() => {
+          void flushOfflineOutbox();
+        }}
         onOpenCommunitySubmit={() => setSubmissionDraft({ kind: 'new-repeater' })}
         onOpenLeaderboard={() => {
           setIsLeaderboardOpen(true);
@@ -1388,6 +1434,11 @@ export default function App() {
         prefill={submissionDraft}
         contributorHandle={contributorHandle}
         onSaveContributorHandle={handleSaveContributorHandle}
+        pendingSubmissionCount={pendingSubmissions.length}
+        syncingOutbox={syncingOutbox}
+        outboxSyncError={outboxSyncError}
+        outboxSyncSuccess={syncBannerMessage}
+        onSyncPendingNow={flushOfflineOutbox}
         onClose={() => setSubmissionDraft(null)}
         onSubmitRepeater={handleCommunitySubmit}
       />
@@ -1406,6 +1457,8 @@ export default function App() {
         pendingSubmissions={pendingSubmissions}
         submittedHistory={submittedHistory}
         syncingOutbox={syncingOutbox}
+        outboxSyncError={outboxSyncError}
+        outboxSyncSuccess={syncBannerMessage}
         onSyncPendingNow={() => {
           void flushOfflineOutbox();
         }}

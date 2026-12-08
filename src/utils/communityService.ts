@@ -285,121 +285,123 @@ export async function fetchCommunityRepeatersFromSupabase(): Promise<{
   }
 }
 
-const COLUMN_FALLBACK_ALIASES: Record<string, string[]> = {
-  repeater_name: ['name', 'site_name'],
-  state_region: ['region', 'primary_region', 'state'],
-  output_freq: ['frequency', 'output_frequency'],
-  offset_mhz: ['offset', 'freq_offset'],
-  tx_tone: ['tone'],
-  tx_tone_type: ['tone_type'],
-  submission_kind: ['kind', 'submission_type'],
-  access_status: ['access'],
-  elevation_ft: ['elevation'],
-};
+function sanitizeFloat(val: unknown): number | null {
+  if (val === null || val === undefined || val === '') return null;
+  if (typeof val === 'number') {
+    return Number.isFinite(val) ? val : null;
+  }
+  const cleaned = String(val)
+    .replace(/mhz|°|deg|,|\s+/gi, '')
+    .trim();
+  if (!cleaned) return null;
+  const num = Number.parseFloat(cleaned);
+  return Number.isFinite(num) ? num : null;
+}
 
-const OPTIONAL_OMITTABLE_COLUMNS = new Set([
-  'tx_tone_type',
-  'rx_tone_type',
-  'rx_tone',
-  'tone_type',
-  'is_rx_only',
-  'submission_kind',
-  'kind',
-  'submission_type',
-  'access_status',
-  'access',
-  'offset_mhz',
-  'offset',
-  'freq_offset',
-  'notes',
-  'elevation_ft',
-  'elevation',
-]);
+function sanitizeInt(val: unknown): number | null {
+  if (val === null || val === undefined || val === '') return null;
+  if (typeof val === 'number') {
+    return Number.isFinite(val) ? Math.round(val) : null;
+  }
+  const cleaned = String(val)
+    .replace(/ft|feet|,|\s+/gi, '')
+    .trim();
+  if (!cleaned) return null;
+  const num = Number.parseInt(cleaned, 10);
+  return Number.isFinite(num) ? num : null;
+}
+
+function formatSupabaseError(error: {
+  message?: string | null;
+  details?: string | null;
+  hint?: string | null;
+  code?: string | null;
+}): string {
+  const parts: string[] = [];
+  if (error.message) parts.push(error.message);
+  if (error.details) parts.push(`Details: ${error.details}`);
+  if (error.hint) parts.push(`Hint: ${error.hint}`);
+  const combined = parts.join(' — ');
+  if (combined && error.code) {
+    return `${combined} (Code: ${error.code})`;
+  }
+  return combined || 'Unknown Supabase error';
+}
 
 /**
- * Inserts a community submission directly into `public.community_repeaters` in Supabase.
- * Automatically adapts if minor snake_case column aliases differ in the target schema.
+ * Inserts a community submission directly into `public.community_repeaters` in Supabase,
+ * sanitizing all numeric fields and matching the exact table schema.
  */
 export async function insertSubmissionToSupabase(
   submission: CommunitySubmission
 ): Promise<{ ok: boolean; error?: string }> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    return { ok: false, error: 'Offline' };
+    return { ok: false, error: 'Device is offline. Connect to the internet and tap Sync Now.' };
   }
 
   const deviceId = submission.contributorDeviceId || getOrCreateContributorDeviceId();
+  const isRxOnly = submission.accessStatus === 'rx-only';
 
-  const payload: Record<string, unknown> = {
-    contributor_device_id: deviceId,
-    contributor_handle: submission.contributorHandle,
-    repeater_name: submission.repeaterName,
-    state_region: submission.stateRegion,
-    output_freq: submission.outputFreq,
-    offset_mhz: submission.accessStatus === 'rx-only' ? 0 : submission.offset,
-    tx_tone: submission.txTone,
-    tx_tone_type: submission.txToneType,
-    rx_tone: submission.rxTone,
-    rx_tone_type: submission.rxToneType,
-    latitude: submission.latitude,
-    longitude: submission.longitude,
-    elevation_ft: submission.elevationFt,
-    access_status: submission.accessStatus,
-    is_rx_only: submission.accessStatus === 'rx-only',
-    notes: submission.notes ?? null,
-    submission_kind: submission.kind,
-  };
-
-  const triedAliases = new Set<string>();
-
-  for (let attempt = 0; attempt < 12; attempt++) {
-    try {
-      const { error } = await supabase.from('community_repeaters').insert(payload);
-
-      if (!error) {
-        return { ok: true };
-      }
-
-      // If PostgREST reports a specific unknown column (PGRST204), try known alias or drop optional field
-      const missingColMatch =
-        error.code === 'PGRST204'
-          ? error.message.match(/Could not find the '([^']+)' column/i)
-          : null;
-
-      if (missingColMatch && missingColMatch[1]) {
-        const missingCol = missingColMatch[1];
-        if (missingCol in payload) {
-          const val = payload[missingCol];
-          delete payload[missingCol];
-
-          const aliases = COLUMN_FALLBACK_ALIASES[missingCol] ?? [];
-          const nextAlias = aliases.find((a) => !triedAliases.has(a) && !(a in payload));
-          if (nextAlias) {
-            triedAliases.add(nextAlias);
-            payload[nextAlias] = val;
-            continue;
-          }
-
-          if (OPTIONAL_OMITTABLE_COLUMNS.has(missingCol)) {
-            continue;
-          }
-        }
-      }
-
-      return { ok: false, error: error.message };
-    } catch (err) {
-      return {
-        ok: false,
-        error: err instanceof Error ? err.message : 'Network error submitting to Supabase',
-      };
-    }
+  const frequency = sanitizeFloat(submission.outputFreq);
+  if (frequency === null) {
+    return { ok: false, error: 'Invalid frequency value — must be a numeric MHz value (e.g. 462.675).' };
   }
 
-  return { ok: false, error: 'Unable to match community_repeaters schema' };
+  const offsetMhz = isRxOnly ? 0 : sanitizeFloat(submission.offset) ?? 5.0;
+  const latitude = sanitizeFloat(submission.latitude);
+  const longitude = sanitizeFloat(submission.longitude);
+  const elevationFt = sanitizeInt(submission.elevationFt);
+
+  const cleanedHandle = String(submission.contributorHandle ?? '').trim();
+  const cleanedCallsign = String(submission.callsign ?? cleanedHandle)
+    .trim()
+    .toUpperCase();
+
+  const txTone =
+    submission.txToneType === 'CSQ' || !String(submission.txTone ?? '').trim()
+      ? 'None'
+      : String(submission.txTone).trim();
+  const rxTone =
+    submission.rxToneType === 'CSQ' || !String(submission.rxTone ?? '').trim()
+      ? 'None'
+      : String(submission.rxTone).trim();
+
+  const payload = {
+    contributor_handle: cleanedHandle,
+    contributor_device_id: deviceId,
+    name: String(submission.repeaterName ?? '').trim(),
+    callsign: cleanedCallsign || null,
+    state_region: String(submission.stateRegion ?? '').trim(),
+    frequency,
+    offset_mhz: offsetMhz,
+    tx_tone: txTone,
+    rx_tone: rxTone,
+    latitude,
+    longitude,
+    elevation_ft: elevationFt,
+    is_rx_only: isRxOnly,
+  };
+
+  try {
+    const { error } = await supabase.from('community_repeaters').insert(payload);
+
+    if (!error) {
+      return { ok: true };
+    }
+
+    return { ok: false, error: formatSupabaseError(error) };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Network error submitting to Supabase',
+    };
+  }
 }
 
 /**
  * Attempts to flush all locally queued offline submissions to Supabase.
- * Successfully uploaded rows are removed from the queue; failures remain queued safely.
+ * Successfully uploaded rows are removed from the queue; failures remain queued
+ * and return the exact Supabase error message for on-screen diagnostics.
  */
 export async function flushPendingSubmissionsToSupabase(
   pending: CommunitySubmission[]
@@ -412,7 +414,11 @@ export async function flushPendingSubmissionsToSupabase(
     return { synced: [], remaining: [] };
   }
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    return { synced: [], remaining: pending, lastError: 'Offline' };
+    return {
+      synced: [],
+      remaining: pending,
+      lastError: 'Device is offline. Connect to the internet and tap Sync Now.',
+    };
   }
 
   const synced: CommunitySubmission[] = [];
