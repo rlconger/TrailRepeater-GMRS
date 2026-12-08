@@ -14,6 +14,8 @@ export type ThemeMode = 'auto' | 'day' | 'night';
 
 export type ResolvedTheme = 'day' | 'night';
 
+export type RegionalPackId = 'southwest' | 'california' | 'mountain-west' | 'pacific-nw';
+
 export interface Repeater {
   id: string;
   callsign: string;
@@ -34,7 +36,8 @@ export interface Repeater {
   isRxOnly?: boolean; // True for Receive-Only / Monitor-Only channels (Duplex=off or non-GMRS bands)
   access: AccessType;
   notes: string;
-  source: 'starter' | 'imported';
+  source: 'starter' | 'imported' | 'community';
+  packId?: RegionalPackId; // Built-in Western US starter pack identifier
   memoryChannel?: number; // Exact CHIRP programmed memory slot (e.g. 106)
   coordsAutoMatched?: boolean; // True when coordinates came from corridor dictionary
 }

@@ -1,0 +1,67 @@
+import type { ToneType } from './repeater';
+
+export type SubmissionKind = 'new-repeater' | 'gps-fix';
+
+export type SubmissionAccessStatus = 'open' | 'rx-only';
+
+export type SubmissionSyncStatus = 'queued-offline' | 'pending-sync' | 'synced';
+
+export interface CommunitySubmission {
+  id: string;
+  kind: SubmissionKind;
+  contributorDeviceId: string;
+  contributorHandle: string;
+  repeaterName: string;
+  stateRegion: string;
+  outputFreq: number;
+  offset: number;
+  txTone: string;
+  txToneType: ToneType;
+  rxTone: string;
+  rxToneType: ToneType;
+  latitude: number | null;
+  longitude: number | null;
+  elevationFt: number | null;
+  accessStatus: SubmissionAccessStatus;
+  notes?: string;
+  createdAt: string; // ISO-8601 timestamp
+  syncStatus: SubmissionSyncStatus;
+}
+
+export interface SubmissionDraftPrefill {
+  kind: SubmissionKind;
+  repeaterName?: string;
+  stateRegion?: string;
+  outputFreq?: number;
+  offset?: number;
+  txTone?: string;
+  txToneType?: ToneType;
+  rxTone?: string;
+  rxToneType?: ToneType;
+  latitude?: number | null;
+  longitude?: number | null;
+  elevationFt?: number | null;
+  accessStatus?: SubmissionAccessStatus;
+  notes?: string;
+}
+
+export interface RawLeaderboardRow {
+  handle: string;
+  primary_region: string | null;
+  total_submissions: number;
+}
+
+export interface LeaderboardEntry {
+  id: string;
+  rank: number;
+  handle: string;
+  primaryRegion: string;
+  totalSubmissions: number;
+  isCurrentUser?: boolean;
+}
+
+export interface CommunitySubmitResult {
+  submission: CommunitySubmission;
+  syncedToSupabase: boolean;
+  errorMessage?: string;
+}

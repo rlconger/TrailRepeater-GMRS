@@ -1,7 +1,13 @@
 import { lookupCorridorCoordinates } from '../data/corridorSites';
-import { STARTER_REPEATERS } from '../data/starterRepeaters';
+import {
+  DEFAULT_ENABLED_PACKS,
+  getRepeatersForPacks,
+  inferPackIdFromRepeaterId,
+  WESTERN_US_PACKS,
+} from '../data/regionalPacks';
 import type {
   ChannelLabelMode,
+  RegionalPackId,
   Repeater,
   RigActivityMode,
   ThemeMode,
@@ -12,6 +18,7 @@ const DB_NAME = 'trailrepeater_gmrs_db';
 const DB_VERSION = 1;
 const STORE_NAME = 'repeaters';
 const LS_REPEATERS_KEY = 'trailrepeater_repeaters_v1';
+const LS_DB_INIT_KEY = 'trailrepeater_db_init_v2';
 const LS_PREFS_KEY = 'trailrepeater_prefs_v2';
 const LS_PREFS_LEGACY_KEY = 'trailrepeater_prefs_v1';
 const LS_DELETED_KEY = 'trailrepeater_recently_deleted_v1';
@@ -23,6 +30,7 @@ export interface UserPreferences {
   locationPresetId: string; // preset id or 'live-gps'
   showClosed: boolean;
   maxRangeMiles: number; // Max radius in miles for "In Range Only" mode (default 60)
+  enabledPacks: RegionalPackId[];
 }
 
 export const DEFAULT_PREFERENCES: UserPreferences = {
@@ -32,6 +40,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   locationPresetId: 'st-george',
   showClosed: false,
   maxRangeMiles: 60,
+  enabledPacks: [...DEFAULT_ENABLED_PACKS],
 };
 
 /**
@@ -125,6 +134,12 @@ function sanitizeCachedRepeaters(items: Repeater[]): {
       didMigrate = true;
     }
 
+    const inferredPackId =
+      r.packId ?? (r.source === 'starter' ? inferPackIdFromRepeaterId(r.id) : undefined);
+    if (inferredPackId !== r.packId) {
+      didMigrate = true;
+    }
+
     return {
       ...r,
       latitude: lat,
@@ -133,6 +148,7 @@ function sanitizeCachedRepeaters(items: Repeater[]): {
       hasCoordinates,
       isMobileChannel,
       isRxOnly,
+      packId: inferredPackId,
       coordsAutoMatched: autoMatched,
       region,
     };
@@ -176,8 +192,17 @@ function readLocalFallback(): Repeater[] | null {
 function writeLocalFallback(repeaters: Repeater[]): void {
   try {
     localStorage.setItem(LS_REPEATERS_KEY, JSON.stringify(repeaters));
+    localStorage.setItem(LS_DB_INIT_KEY, 'true');
   } catch {
     // ignore storage quota errors
+  }
+}
+
+function isDatabaseInitialized(): boolean {
+  try {
+    return localStorage.getItem(LS_DB_INIT_KEY) === 'true';
+  } catch {
+    return false;
   }
 }
 
@@ -221,7 +246,18 @@ export async function loadRepeaters(): Promise<Repeater[]> {
     return cleaned;
   }
 
-  return [];
+  // If the user explicitly cleared their database or turned off all packs, stay empty.
+  if (isDatabaseInitialized()) {
+    return [];
+  }
+
+  // Fresh install: seed the default enabled regional packs (Southwest: NV / AZ / UT).
+  const prefs = loadPreferences();
+  const initialRepeaters = getRepeatersForPacks(prefs.enabledPacks);
+  if (initialRepeaters.length > 0) {
+    await saveRepeaters(initialRepeaters);
+  }
+  return initialRepeaters;
 }
 
 export async function saveRepeaters(repeaters: Repeater[]): Promise<void> {
@@ -244,9 +280,12 @@ export async function saveRepeaters(repeaters: Repeater[]): Promise<void> {
   }
 }
 
-export async function resetToStarterRepeaters(): Promise<Repeater[]> {
-  await saveRepeaters(STARTER_REPEATERS);
-  return STARTER_REPEATERS;
+export async function resetToStarterRepeaters(
+  packs: RegionalPackId[] = DEFAULT_ENABLED_PACKS
+): Promise<Repeater[]> {
+  const starter = getRepeatersForPacks(packs);
+  await saveRepeaters(starter);
+  return starter;
 }
 
 function migrateChannelLabelMode(raw: unknown): ChannelLabelMode {
@@ -301,6 +340,11 @@ export function loadPreferences(): UserPreferences {
         parsed.maxRangeMiles <= 250
           ? Math.round(parsed.maxRangeMiles)
           : DEFAULT_PREFERENCES.maxRangeMiles,
+      enabledPacks: Array.isArray(parsed.enabledPacks)
+        ? parsed.enabledPacks.filter((id): id is RegionalPackId =>
+            WESTERN_US_PACKS.some((p) => p.id === id)
+          )
+        : [...DEFAULT_PREFERENCES.enabledPacks],
     };
   } catch {
     return DEFAULT_PREFERENCES;

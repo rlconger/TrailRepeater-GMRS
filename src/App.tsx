@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CloudRain, Compass, List, Map as MapIcon, MapPin, RotateCcw, Upload } from 'lucide-react';
+import { CommunityLeaderboardModal } from './components/CommunityLeaderboardModal';
+import { CommunitySubmissionModal } from './components/CommunitySubmissionModal';
 import { CsvImportModal } from './components/CsvImportModal';
 import { EditSiteGpsModal, type SiteGpsUpdate } from './components/EditSiteGpsModal';
 import { FrequencyFilterBar } from './components/FrequencyFilterBar';
@@ -11,18 +13,45 @@ import { RepeaterMapView } from './components/RepeaterMapView';
 import { SettingsModal } from './components/SettingsModal';
 import { TrailRepeaterCard } from './components/TrailRepeaterCard';
 import { WeatherTabView } from './components/WeatherTabView';
-import { LOCATION_PRESETS, STARTER_REPEATERS } from './data/starterRepeaters';
+import {
+  getPackById,
+  inferPackIdFromRepeaterId,
+} from './data/regionalPacks';
+import { LOCATION_PRESETS } from './data/starterRepeaters';
 import { useThemeEngine } from './hooks/useThemeEngine';
+import type {
+  CommunitySubmission,
+  CommunitySubmitResult,
+  LeaderboardEntry,
+  SubmissionDraftPrefill,
+} from './types/community';
 import type {
   ChannelLabelMode,
   ChannelSetupGroup,
   ChannelTypeFilter,
+  RegionalPackId,
   Repeater,
   RepeaterWithDistance,
   RigActivityMode,
   ThemeMode,
   UserCoordinates,
 } from './types/repeater';
+import {
+  fetchCommunityRepeatersFromSupabase,
+  fetchContributorLeaderboardFromSupabase,
+  flushPendingSubmissionsToSupabase,
+  getOrCreateContributorDeviceId,
+  insertSubmissionToSupabase,
+  loadCachedCommunityRepeaters,
+  loadCachedLeaderboardEntries,
+  loadContributorHandle,
+  loadPendingSubmissions,
+  loadSubmittedHistory,
+  mergeCommunityRepeaters,
+  saveContributorHandle,
+  savePendingSubmissions,
+  saveSubmittedHistory,
+} from './utils/communityService';
 import {
   calculateBearingDegrees,
   calculateDistanceMiles,
@@ -85,6 +114,7 @@ export default function App() {
   );
   const [showClosed, setShowClosed] = useState<boolean>(initialPrefs.showClosed);
   const [maxRangeMiles, setMaxRangeMiles] = useState<number>(initialPrefs.maxRangeMiles);
+  const [enabledPacks, setEnabledPacks] = useState<RegionalPackId[]>(initialPrefs.enabledPacks);
   const [locationPresetId, setLocationPresetId] = useState<string>(
     initialPrefs.locationPresetId
   );
@@ -124,6 +154,37 @@ export default function App() {
 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isImportOpen, setIsImportOpen] = useState(false);
+  const [isLeaderboardOpen, setIsLeaderboardOpen] = useState(false);
+  const [submissionDraft, setSubmissionDraft] = useState<SubmissionDraftPrefill | null>(null);
+  const [contributorHandle, setContributorHandle] = useState<string>(() =>
+    loadContributorHandle()
+  );
+  const [pendingSubmissions, setPendingSubmissions] = useState<CommunitySubmission[]>(() =>
+    loadPendingSubmissions()
+  );
+  const [submittedHistory, setSubmittedHistory] = useState<CommunitySubmission[]>(() =>
+    loadSubmittedHistory()
+  );
+  const [communityRepeaters, setCommunityRepeaters] = useState<Repeater[]>(() =>
+    loadCachedCommunityRepeaters()
+  );
+  const [leaderboardEntries, setLeaderboardEntries] = useState<LeaderboardEntry[]>(() =>
+    loadCachedLeaderboardEntries(loadContributorHandle())
+  );
+  const [leaderboardLoading, setLeaderboardLoading] = useState(false);
+  const [leaderboardFromCache, setLeaderboardFromCache] = useState(
+    typeof navigator !== 'undefined' ? !navigator.onLine : false
+  );
+  const [syncingOutbox, setSyncingOutbox] = useState(false);
+  const [syncBannerMessage, setSyncBannerMessage] = useState<string | null>(null);
+
+  const pendingSubmissionsRef = useRef<CommunitySubmission[]>(pendingSubmissions);
+  const isFlushingOutboxRef = useRef(false);
+
+  useEffect(() => {
+    pendingSubmissionsRef.current = pendingSubmissions;
+  }, [pendingSubmissions]);
+
   const [recentlyDeleted, setRecentlyDeleted] = useState<Repeater[]>(() =>
     loadRecentlyDeleted()
   );
@@ -131,6 +192,76 @@ export default function App() {
   const [sharingGroup, setSharingGroup] = useState<ChannelSetupGroup | null>(null);
 
   const { resolvedTheme } = useThemeEngine(themeMode);
+
+  // Ensure persistent anonymous contributor_device_id UUID exists on this device
+  useEffect(() => {
+    getOrCreateContributorDeviceId();
+  }, []);
+
+  // Re-highlight current user row whenever contributor handle changes
+  useEffect(() => {
+    const cleaned = contributorHandle.trim().toLowerCase();
+    setLeaderboardEntries((prev) =>
+      prev.map((row) => ({
+        ...row,
+        isCurrentUser: Boolean(cleaned) && row.handle.toLowerCase() === cleaned,
+      }))
+    );
+  }, [contributorHandle]);
+
+  const refreshCommunityData = useCallback(async (handleOverride?: string) => {
+    const activeHandle = handleOverride ?? contributorHandle;
+    setLeaderboardLoading(true);
+    try {
+      const [repeatersRes, leaderboardRes] = await Promise.all([
+        fetchCommunityRepeatersFromSupabase(),
+        fetchContributorLeaderboardFromSupabase(activeHandle),
+      ]);
+      setCommunityRepeaters(repeatersRes.repeaters);
+      setLeaderboardEntries(leaderboardRes.entries);
+      setLeaderboardFromCache(leaderboardRes.fromCache);
+    } finally {
+      setLeaderboardLoading(false);
+    }
+  }, [contributorHandle]);
+
+  const flushOfflineOutbox = useCallback(async () => {
+    if (isFlushingOutboxRef.current) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+
+    const queued = pendingSubmissionsRef.current;
+    if (queued.length === 0) return;
+
+    isFlushingOutboxRef.current = true;
+    setSyncingOutbox(true);
+    try {
+      const { synced, remaining } = await flushPendingSubmissionsToSupabase(queued);
+      if (synced.length > 0) {
+        setPendingSubmissions(remaining);
+        savePendingSubmissions(remaining);
+
+        setSubmittedHistory((prev) => {
+          const syncedIds = new Set(synced.map((s) => s.id));
+          const updated = [
+            ...synced,
+            ...prev.filter((item) => !syncedIds.has(item.id)),
+          ];
+          saveSubmittedHistory(updated);
+          return updated;
+        });
+
+        await refreshCommunityData();
+
+        setSyncBannerMessage(
+          `Synced ${synced.length} offline ${synced.length === 1 ? 'submission' : 'submissions'}! +${synced.length} Leaderboard ${synced.length === 1 ? 'Point' : 'Points'}`
+        );
+        window.setTimeout(() => setSyncBannerMessage(null), 5000);
+      }
+    } finally {
+      isFlushingOutboxRef.current = false;
+      setSyncingOutbox(false);
+    }
+  }, [refreshCommunityData]);
 
   // Load offline-first repeater database (automatically scrubs legacy dummy coordinates)
   useEffect(() => {
@@ -146,6 +277,29 @@ export default function App() {
     };
   }, []);
 
+  // On app load when online: flush any queued offline submissions, then refresh community repeaters & leaderboard.
+  // Also auto-flush & refresh whenever connectivity returns (`window.addEventListener('online')`).
+  useEffect(() => {
+    const syncWhenOnline = async () => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      if (pendingSubmissionsRef.current.length > 0) {
+        await flushOfflineOutbox();
+      }
+      await refreshCommunityData();
+    };
+
+    void syncWhenOnline();
+
+    const handleOnline = () => {
+      void syncWhenOnline();
+    };
+
+    window.addEventListener('online', handleOnline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [flushOfflineOutbox, refreshCommunityData]);
+
   // Persist user preferences locally
   useEffect(() => {
     savePreferences({
@@ -155,6 +309,7 @@ export default function App() {
       locationPresetId,
       showClosed,
       maxRangeMiles,
+      enabledPacks,
     });
   }, [
     channelLabelMode,
@@ -163,6 +318,7 @@ export default function App() {
     locationPresetId,
     showClosed,
     maxRangeMiles,
+    enabledPacks,
   ]);
 
   const clearGpsWatcher = useCallback(() => {
@@ -320,9 +476,16 @@ export default function App() {
     }
   };
 
+  // Merge built-in starter packs + user's CHIRP CSV channels + cached/live Supabase community repeaters
+  // while deduplicating identical frequency + tone + site setups
+  const allMergedRepeaters = useMemo(
+    () => mergeCommunityRepeaters(repeaters, communityRepeaters),
+    [repeaters, communityRepeaters]
+  );
+
   // Compute distance, bearing, and UHF Line-of-Sight viability
   const enrichedRepeaters: RepeaterWithDistance[] = useMemo(() => {
-    return repeaters.map((r) => {
+    return allMergedRepeaters.map((r) => {
       const hasCoords = r.hasCoordinates && r.latitude !== null && r.longitude !== null;
       const distanceMiles = hasCoords
         ? calculateDistanceMiles(
@@ -374,11 +537,11 @@ export default function App() {
         isInRange,
       };
     });
-  }, [repeaters, userCoords, userElevationFt, maxRangeMiles]);
+  }, [allMergedRepeaters, userCoords, userElevationFt, maxRangeMiles]);
 
   const availableTones = useMemo(() => {
     const toneSet = new Set<string>();
-    for (const r of repeaters) {
+    for (const r of allMergedRepeaters) {
       toneSet.add(normalizeToneFilterKey(r.txTone, r.txToneType));
       toneSet.add(normalizeToneFilterKey(r.rxTone, r.rxToneType));
     }
@@ -393,7 +556,7 @@ export default function App() {
       if (!Number.isNaN(aNum) && !Number.isNaN(bNum)) return aNum - bNum;
       return a.localeCompare(b);
     });
-  }, [repeaters]);
+  }, [allMergedRepeaters]);
 
   const closedCount = useMemo(
     () => enrichedRepeaters.filter((r) => r.access === 'Closed').length,
@@ -620,18 +783,120 @@ export default function App() {
   };
 
   const handleResetStarter = async () => {
-    const starter = await resetToStarterRepeaters();
+    const packsToUse: RegionalPackId[] =
+      enabledPacks.length > 0 ? enabledPacks : ['southwest'];
+    setEnabledPacks(packsToUse);
+    const starter = await resetToStarterRepeaters(packsToUse);
     setRepeaters(starter);
   };
 
-  const handleLoadStarterPack = async (): Promise<number> => {
-    await handleImportMerge(STARTER_REPEATERS);
-    return STARTER_REPEATERS.length;
+  const handleToggleRegionalPack = async (packId: RegionalPackId) => {
+    const pack = getPackById(packId);
+    if (!pack) return;
+
+    const currentlyEnabled = enabledPacks.includes(packId);
+    if (currentlyEnabled) {
+      const nextPacks = enabledPacks.filter((id) => id !== packId);
+      setEnabledPacks(nextPacks);
+      const updated = repeaters.filter(
+        (r) =>
+          !(
+            r.source === 'starter' &&
+            (r.packId === packId || inferPackIdFromRepeaterId(r.id) === packId)
+          )
+      );
+      setRepeaters(updated);
+      await saveRepeaters(updated);
+    } else {
+      const nextPacks = [...enabledPacks, packId];
+      setEnabledPacks(nextPacks);
+      await handleImportMerge(pack.repeaters);
+    }
   };
 
   const handleClearDatabase = async () => {
+    setEnabledPacks([]);
     setRepeaters([]);
     await saveRepeaters([]);
+  };
+
+  const handleSaveContributorHandle = (nextHandle: string) => {
+    setContributorHandle(nextHandle);
+    saveContributorHandle(nextHandle);
+  };
+
+  const handleCommunitySubmit = async (
+    submission: CommunitySubmission,
+    alsoAddLocally: boolean
+  ): Promise<CommunitySubmitResult> => {
+    const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
+    let syncedToSupabase = false;
+    let errorMessage: string | undefined;
+
+    if (isOnline) {
+      const insertRes = await insertSubmissionToSupabase(submission);
+      syncedToSupabase = insertRes.ok;
+      errorMessage = insertRes.error;
+    } else {
+      errorMessage = 'Offline';
+    }
+
+    const finalizedSubmission: CommunitySubmission = {
+      ...submission,
+      syncStatus: syncedToSupabase ? 'synced' : 'queued-offline',
+    };
+
+    const nextHistory = [finalizedSubmission, ...submittedHistory];
+    setSubmittedHistory(nextHistory);
+    saveSubmittedHistory(nextHistory);
+
+    if (!syncedToSupabase) {
+      const nextPending = [finalizedSubmission, ...pendingSubmissions];
+      setPendingSubmissions(nextPending);
+      savePendingSubmissions(nextPending);
+    }
+
+    if (alsoAddLocally) {
+      const hasCoords = submission.latitude !== null && submission.longitude !== null;
+      const localRepeater: Repeater = {
+        id: `community-${submission.id}`,
+        callsign: submission.contributorHandle.slice(0, 12).toUpperCase(),
+        siteName: submission.repeaterName,
+        region: submission.stateRegion,
+        outputFreq: submission.outputFreq,
+        offset: submission.accessStatus === 'rx-only' ? 0 : submission.offset,
+        txTone: submission.txTone,
+        txToneType: submission.txToneType,
+        rxTone: submission.rxTone,
+        rxToneType: submission.rxToneType,
+        latitude: submission.latitude,
+        longitude: submission.longitude,
+        elevationFt: submission.elevationFt,
+        hasCoordinates: hasCoords,
+        isMobileChannel: false,
+        isRxOnly: submission.accessStatus === 'rx-only',
+        access: 'Open',
+        notes: submission.notes ?? `Community submission by ${submission.contributorHandle}.`,
+        source: syncedToSupabase ? 'community' : 'imported',
+      };
+      await handleImportMerge([localRepeater]);
+    }
+
+    if (syncedToSupabase) {
+      await refreshCommunityData(submission.contributorHandle);
+    }
+
+    return {
+      submission: finalizedSubmission,
+      syncedToSupabase,
+      errorMessage,
+    };
+  };
+
+  const handleClearPendingSubmission = (id: string) => {
+    const nextPending = pendingSubmissions.filter((item) => item.id !== id);
+    setPendingSubmissions(nextPending);
+    savePendingSubmissions(nextPending);
   };
 
   const handleDeleteImported = async (id: string) => {
@@ -658,27 +923,33 @@ export default function App() {
 
   const handleSaveSiteGps = async (update: SiteGpsUpdate) => {
     const hasCoords = update.latitude !== null && update.longitude !== null;
-    const updated = repeaters.map((r) =>
-      r.id === update.id
-        ? {
-            ...r,
-            latitude: update.latitude,
-            longitude: update.longitude,
-            elevationFt: update.elevationFt,
-            hasCoordinates: hasCoords,
-            isMobileChannel: hasCoords ? false : Boolean(r.isMobileChannel),
-            isRxOnly: update.isRxOnly,
-            offset: update.isRxOnly
-              ? 0
-              : hasCoords && isValidGmrsRepeaterFreq(r.outputFreq) && Math.abs(r.offset) < 0.01
-                ? 5.0
-                : r.offset,
-            coordsAutoMatched: false,
-            callsign: update.callsign,
-            notes: update.notes,
-          }
-        : r
-    );
+    const applyUpdate = (r: Repeater): Repeater => ({
+      ...r,
+      latitude: update.latitude,
+      longitude: update.longitude,
+      elevationFt: update.elevationFt,
+      hasCoordinates: hasCoords,
+      isMobileChannel: hasCoords ? false : Boolean(r.isMobileChannel),
+      isRxOnly: update.isRxOnly,
+      offset: update.isRxOnly
+        ? 0
+        : hasCoords && isValidGmrsRepeaterFreq(r.outputFreq) && Math.abs(r.offset) < 0.01
+          ? 5.0
+          : r.offset,
+      coordsAutoMatched: false,
+      callsign: update.callsign,
+      notes: update.notes,
+    });
+
+    const existsLocally = repeaters.some((r) => r.id === update.id);
+    let updated: Repeater[];
+    if (existsLocally) {
+      updated = repeaters.map((r) => (r.id === update.id ? applyUpdate(r) : r));
+    } else {
+      const communityMatch = communityRepeaters.find((r) => r.id === update.id);
+      updated = communityMatch ? [...repeaters, applyUpdate(communityMatch)] : repeaters;
+    }
+
     setRepeaters(updated);
     await saveRepeaters(updated);
   };
@@ -719,9 +990,27 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F4F5F7] text-slate-900 dark:bg-[#0B0D10] dark:text-slate-100">
-      <HeaderBar onOpenSettings={() => setIsSettingsOpen(true)} />
+      <HeaderBar
+        onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenLeaderboard={() => {
+          setIsLeaderboardOpen(true);
+          if (typeof navigator === 'undefined' || navigator.onLine) {
+            void refreshCommunityData();
+          }
+        }}
+        pendingSubmissionCount={pendingSubmissions.length}
+      />
 
       <OfflineBanner />
+
+      {syncBannerMessage && (
+        <div
+          role="status"
+          className="border-b border-emerald-300 bg-emerald-50 px-4 py-2 text-center text-xs font-bold text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-950/50 dark:text-emerald-300"
+        >
+          {syncBannerMessage}
+        </div>
+      )}
 
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-3.5 sm:px-6 sm:py-4 space-y-3">
         {/* Location-Agnostic Dynamic Header + Clean [ List View | Map View | Weather (WX) ] Switcher */}
@@ -733,7 +1022,7 @@ export default function App() {
             <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
               {activeView === 'weather' ? (
                 <span>7 standard US weather channels (162.400–162.550 MHz) · RX Only · Offline</span>
-              ) : repeaters.length === 0 ? (
+              ) : allMergedRepeaters.length === 0 ? (
                 <span>Custom Repeater Database · Import CSV in Settings</span>
               ) : nearestKnownRepeater ? (
                 <>
@@ -952,7 +1241,7 @@ export default function App() {
               className="h-10 w-10 text-slate-400 dark:text-slate-500"
               aria-hidden="true"
             />
-            {repeaters.length === 0 ? (
+            {allMergedRepeaters.length === 0 ? (
               <>
                 <h3 className="mt-3 text-base font-bold text-slate-900 dark:text-slate-100">
                   Custom Repeater Database Ready
@@ -972,11 +1261,11 @@ export default function App() {
                   </button>
                   <button
                     type="button"
-                    onClick={handleLoadStarterPack}
+                    onClick={() => handleToggleRegionalPack('southwest')}
                     className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-300 bg-slate-50 px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-[#1B212C] dark:text-slate-200 dark:hover:bg-[#222936] cursor-pointer"
                   >
                     <MapPin className="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden="true" />
-                    <span>Load I-15 Starter Pack (NV/AZ/UT)</span>
+                    <span>Enable Southwest Starter Pack (NV/AZ/UT)</span>
                   </button>
                 </div>
               </>
@@ -1058,10 +1347,20 @@ export default function App() {
         onRigActivityModeChange={setRigActivityMode}
         maxRangeMiles={maxRangeMiles}
         onMaxRangeMilesChange={setMaxRangeMiles}
-        repeaters={repeaters}
+        enabledPacks={enabledPacks}
+        onToggleRegionalPack={handleToggleRegionalPack}
+        contributorHandle={contributorHandle}
+        pendingSubmissionCount={pendingSubmissions.length}
+        onOpenCommunitySubmit={() => setSubmissionDraft({ kind: 'new-repeater' })}
+        onOpenLeaderboard={() => {
+          setIsLeaderboardOpen(true);
+          if (typeof navigator === 'undefined' || navigator.onLine) {
+            void refreshCommunityData();
+          }
+        }}
+        repeaters={allMergedRepeaters}
         recentlyDeleted={recentlyDeleted}
         onOpenCsvImport={() => setIsImportOpen(true)}
-        onLoadStarterPack={handleLoadStarterPack}
         onClearDatabase={handleClearDatabase}
         onRestoreRecentlyDeleted={handleRestoreRecentlyDeleted}
         onMergeDatabase={handleImportMerge}
@@ -1071,7 +1370,7 @@ export default function App() {
       <CsvImportModal
         isOpen={isImportOpen}
         onClose={() => setIsImportOpen(false)}
-        currentRepeaters={repeaters}
+        currentRepeaters={allMergedRepeaters}
         onImportMerge={handleImportMerge}
         onImportReplace={handleImportReplace}
         onResetStarter={handleResetStarter}
@@ -1081,6 +1380,37 @@ export default function App() {
         site={editingSite}
         onClose={() => setEditingSite(null)}
         onSave={handleSaveSiteGps}
+        onOpenCommunitySubmit={(draft) => setSubmissionDraft(draft)}
+      />
+
+      <CommunitySubmissionModal
+        isOpen={submissionDraft !== null}
+        prefill={submissionDraft}
+        contributorHandle={contributorHandle}
+        onSaveContributorHandle={handleSaveContributorHandle}
+        onClose={() => setSubmissionDraft(null)}
+        onSubmitRepeater={handleCommunitySubmit}
+      />
+
+      <CommunityLeaderboardModal
+        isOpen={isLeaderboardOpen}
+        onClose={() => setIsLeaderboardOpen(false)}
+        contributorHandle={contributorHandle}
+        onSaveContributorHandle={handleSaveContributorHandle}
+        leaderboardEntries={leaderboardEntries}
+        leaderboardLoading={leaderboardLoading}
+        leaderboardFromCache={leaderboardFromCache}
+        onRefreshLeaderboard={() => {
+          void refreshCommunityData();
+        }}
+        pendingSubmissions={pendingSubmissions}
+        submittedHistory={submittedHistory}
+        syncingOutbox={syncingOutbox}
+        onSyncPendingNow={() => {
+          void flushOfflineOutbox();
+        }}
+        onOpenNewSubmission={() => setSubmissionDraft({ kind: 'new-repeater' })}
+        onClearPendingSubmission={handleClearPendingSubmission}
       />
 
       <OfflineShareModal

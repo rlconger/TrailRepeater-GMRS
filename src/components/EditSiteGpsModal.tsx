@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Crosshair, MapPin, Radio, Save, Volume2, X } from 'lucide-react';
+import { Crosshair, MapPin, Radio, Save, Send, Volume2, X } from 'lucide-react';
+import type { SubmissionDraftPrefill } from '../types/community';
 import type { Repeater } from '../types/repeater';
 import { formatToneDisplay } from '../utils/radioTranslator';
 
@@ -17,6 +18,7 @@ interface EditSiteGpsModalProps {
   site: Repeater | null;
   onClose: () => void;
   onSave: (update: SiteGpsUpdate) => Promise<void>;
+  onOpenCommunitySubmit?: (draft: SubmissionDraftPrefill) => void;
 }
 
 /**
@@ -59,6 +61,7 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
   site,
   onClose,
   onSave,
+  onOpenCommunitySubmit,
 }) => {
   const [quickPaste, setQuickPaste] = useState('');
   const [latStr, setLatStr] = useState('');
@@ -457,22 +460,58 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
         </div>
 
         {/* Footer Actions */}
-        <div className="flex items-center justify-end gap-2.5 border-t border-slate-200 px-5 py-4 dark:border-slate-800">
-          <button
-            type="button"
-            onClick={onClose}
-            className="min-h-[46px] rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 cursor-pointer"
-          >
-            Cancel
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-5 py-4 dark:border-slate-800">
+          {onOpenCommunitySubmit ? (
+            <button
+              type="button"
+              onClick={() => {
+                const parsedLat = Number.parseFloat(latStr.trim());
+                const parsedLon = Number.parseFloat(lonStr.trim());
+                const parsedElev = Number.parseInt(elevStr.trim().replace(/,/g, ''), 10);
+                onClose();
+                onOpenCommunitySubmit({
+                  kind: 'gps-fix',
+                  repeaterName: site.siteName,
+                  stateRegion: site.region,
+                  outputFreq: site.outputFreq,
+                  offset: isRxOnly ? 0 : site.offset,
+                  txTone: site.txTone,
+                  txToneType: site.txToneType,
+                  rxTone: site.rxTone,
+                  rxToneType: site.rxToneType,
+                  latitude: !Number.isNaN(parsedLat) ? parsedLat : site.latitude,
+                  longitude: !Number.isNaN(parsedLon) ? parsedLon : site.longitude,
+                  elevationFt: !Number.isNaN(parsedElev) ? parsedElev : site.elevationFt,
+                  accessStatus: isRxOnly ? 'rx-only' : 'open',
+                  notes: notes.trim() || site.notes,
+                });
+              }}
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-sky-300 bg-sky-50 px-3 py-2 text-xs font-bold text-sky-900 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-sky-950/35 dark:text-sky-200 dark:hover:bg-sky-950/55 whitespace-nowrap cursor-pointer"
+            >
+              <Send className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Submit Repeater / GPS Fix</span>
+            </button>
+          ) : (
+            <div />
+          )}
 
-          <button
-            type="submit"
-            className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-slate-900 px-5 py-2 text-sm font-bold text-white hover:bg-slate-800 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400 cursor-pointer"
-          >
-            <Save className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>Save Changes</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-h-[44px] rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              Cancel
+            </button>
+
+            <button
+              type="submit"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-slate-900 px-5 py-2 text-sm font-bold text-white hover:bg-slate-800 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400 cursor-pointer"
+            >
+              <Save className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>Save Changes</span>
+            </button>
+          </div>
         </div>
       </form>
     </div>

@@ -1,24 +1,30 @@
 import React, { useRef, useState } from 'react';
 import {
   CheckCircle2,
+  CloudOff,
   Database,
   Download,
   FileSpreadsheet,
+  Globe,
   MapPin,
   Moon,
   Radio,
   RotateCcw,
+  Send,
   Settings,
   Share2,
   SignalHigh,
   Sun,
   SunMoon,
   Trash2,
+  Trophy,
   Upload,
   X,
 } from 'lucide-react';
+import { WESTERN_US_PACKS } from '../data/regionalPacks';
 import type {
   ChannelLabelMode,
+  RegionalPackId,
   Repeater,
   ResolvedTheme,
   RigActivityMode,
@@ -44,10 +50,15 @@ interface SettingsModalProps {
   onRigActivityModeChange: (mode: RigActivityMode) => void;
   maxRangeMiles: number;
   onMaxRangeMilesChange: (miles: number) => void;
+  enabledPacks: RegionalPackId[];
+  onToggleRegionalPack: (packId: RegionalPackId) => Promise<void>;
+  contributorHandle: string;
+  pendingSubmissionCount: number;
+  onOpenCommunitySubmit: () => void;
+  onOpenLeaderboard: () => void;
   repeaters: Repeater[];
   recentlyDeleted: Repeater[];
   onOpenCsvImport: () => void;
-  onLoadStarterPack: () => Promise<number>;
   onClearDatabase: () => Promise<void>;
   onRestoreRecentlyDeleted: () => Promise<void>;
   onMergeDatabase: (incoming: Repeater[]) => Promise<void>;
@@ -140,10 +151,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onRigActivityModeChange,
   maxRangeMiles,
   onMaxRangeMilesChange,
+  enabledPacks,
+  onToggleRegionalPack,
+  contributorHandle,
+  pendingSubmissionCount,
+  onOpenCommunitySubmit,
+  onOpenLeaderboard,
   repeaters,
   recentlyDeleted,
   onOpenCsvImport,
-  onLoadStarterPack,
   onClearDatabase,
   onRestoreRecentlyDeleted,
   onMergeDatabase,
@@ -278,20 +294,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     );
   };
 
-  const handleLoadStarterPackClick = async () => {
+  const handleTogglePackClick = async (packId: RegionalPackId) => {
     setError(null);
     setConfirmClear(false);
-    const loadedCount = await onLoadStarterPack();
-    setStatusMessage(
-      `Loaded I-15 Corridor Starter Pack (${loadedCount} NV/AZ/UT repeaters merged).`
-    );
+    const pack = WESTERN_US_PACKS.find((p) => p.id === packId);
+    const willEnable = !enabledPacks.includes(packId);
+    await onToggleRegionalPack(packId);
+    if (pack) {
+      setStatusMessage(
+        willEnable
+          ? `Enabled ${pack.name} (${pack.statesLabel}) — ${pack.repeaters.length} repeaters added.`
+          : `Disabled ${pack.name} (${pack.statesLabel}) starter pack.`
+      );
+    }
   };
 
   const handleConfirmClearDatabase = async () => {
     setError(null);
     await onClearDatabase();
     setConfirmClear(false);
-    setStatusMessage('Cleared all repeaters. Import a CHIRP CSV to build your custom database.');
+    setStatusMessage('Cleared all repeaters. Toggle a regional pack or import a CHIRP CSV anytime.');
   };
 
   const incomingGpsCount = incomingRepeaters
@@ -589,14 +611,86 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           <hr className="border-slate-200 dark:border-slate-800" />
 
-          {/* 5. Repeater Data & CSV */}
-          <section aria-labelledby="settings-csv-heading" className="space-y-2.5">
-            <h3
-              id="settings-csv-heading"
-              className="text-sm font-bold text-slate-950 dark:text-slate-100"
-            >
-              Repeater Data &amp; CSV
-            </h3>
+          {/* 5. Repeater Data & Western US Regional Starter Packs */}
+          <section aria-labelledby="settings-csv-heading" className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3
+                id="settings-csv-heading"
+                className="flex items-center gap-1.5 text-sm font-bold text-slate-950 dark:text-slate-100"
+              >
+                <MapPin
+                  className="h-4 w-4 text-amber-600 dark:text-amber-400"
+                  aria-hidden="true"
+                />
+                <span>Repeater Data &amp; Regional Packs</span>
+              </h3>
+              <span className="font-mono text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                {enabledPacks.length} of {WESTERN_US_PACKS.length} packs on
+              </span>
+            </div>
+
+            {/* Toggleable Western US Starter Packs */}
+            <div className="space-y-2">
+              {WESTERN_US_PACKS.map((pack) => {
+                const isEnabled = enabledPacks.includes(pack.id);
+                return (
+                  <button
+                    key={pack.id}
+                    type="button"
+                    role="switch"
+                    aria-checked={isEnabled}
+                    onClick={() => handleTogglePackClick(pack.id)}
+                    className={`flex min-h-[54px] w-full items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-500 ${
+                      isEnabled
+                        ? 'border-emerald-500/70 bg-emerald-50/75 dark:border-emerald-500/45 dark:bg-emerald-950/25'
+                        : 'border-slate-200 bg-white hover:bg-slate-50 dark:border-slate-700/90 dark:bg-[#161B24] dark:hover:bg-[#1D2430]'
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs sm:text-sm font-bold text-slate-950 dark:text-slate-50">
+                          {pack.name} ({pack.statesLabel})
+                        </span>
+                        <span className="rounded-md bg-slate-200/80 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                          {pack.repeaters.length} sites
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                        {pack.description}
+                      </p>
+                    </div>
+
+                    {/* Crisp Pill Toggle Track */}
+                    <span
+                      aria-hidden="true"
+                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                        isEnabled
+                          ? 'bg-emerald-600 dark:bg-emerald-500'
+                          : 'bg-slate-300 dark:bg-slate-700'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4.5 w-4.5 transform rounded-full bg-white shadow-xs transition-transform ${
+                          isEnabled ? 'translate-x-5.5' : 'translate-x-1'
+                        }`}
+                      />
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Nationwide CSV Banner */}
+            <div className="flex items-start gap-2 rounded-xl border border-sky-200/90 bg-sky-50/75 px-3.5 py-2.5 text-xs text-sky-950 dark:border-sky-500/35 dark:bg-sky-950/25 dark:text-sky-100">
+              <Globe
+                className="mt-0.5 h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400"
+                aria-hidden="true"
+              />
+              <p className="leading-relaxed">
+                Riding outside the West? Import any RepeaterBook, myGMRS, or CHIRP CSV below to use
+                TrailRepeater GMRS nationwide.
+              </p>
+            </div>
 
             <button
               type="button"
@@ -616,33 +710,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     Import CHIRP / Repeater CSV
                   </span>
                   <span className="block text-xs text-slate-500 dark:text-slate-400 truncate">
-                    Upload CHIRP, myGMRS, or export current list
+                    Upload CHIRP, RepeaterBook, myGMRS, or export current list
                   </span>
                 </span>
               </span>
               <Upload className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
-            </button>
-
-            <button
-              type="button"
-              onClick={handleLoadStarterPackClick}
-              className="flex min-h-[50px] w-full items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-left transition-colors hover:border-amber-300 hover:bg-amber-50/50 dark:border-slate-700/90 dark:bg-[#161B24] dark:hover:border-amber-500/40 dark:hover:bg-amber-500/10 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-500"
-            >
-              <span className="flex items-center gap-3 min-w-0">
-                <MapPin
-                  className="h-5 w-5 shrink-0 text-sky-600 dark:text-sky-400"
-                  aria-hidden="true"
-                />
-                <span className="min-w-0">
-                  <span className="block text-sm font-bold text-slate-950 dark:text-slate-50">
-                    Load I-15 Corridor Starter Pack (NV/AZ/UT)
-                  </span>
-                  <span className="block text-xs text-slate-500 dark:text-slate-400 truncate">
-                    Optional sample pack · 14 repeaters from Las Vegas to Salt Lake City
-                  </span>
-                </span>
-              </span>
-              <Download className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
             </button>
 
             {recentlyDeleted.length > 0 && (
@@ -708,6 +780,59 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 )}
               </div>
             )}
+          </section>
+
+          <hr className="border-slate-200 dark:border-slate-800" />
+
+          {/* 6. Community Submissions & Contributor Leaderboard */}
+          <section aria-labelledby="settings-community-heading" className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3
+                id="settings-community-heading"
+                className="flex items-center gap-1.5 text-sm font-bold text-slate-950 dark:text-slate-100"
+              >
+                <Trophy
+                  className="h-4 w-4 text-amber-600 dark:text-amber-400"
+                  aria-hidden="true"
+                />
+                <span>Community Directory &amp; Leaderboard</span>
+              </h3>
+              {pendingSubmissionCount > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-300">
+                  <CloudOff className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  <span>{pendingSubmissionCount} Pending — Will sync when online</span>
+                </span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenCommunitySubmit();
+                }}
+                className="flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-slate-900 px-3.5 py-2.5 text-xs sm:text-sm font-bold text-white hover:bg-slate-800 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-500"
+              >
+                <Send className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Submit New Repeater</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenLeaderboard();
+                }}
+                className="flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-xs sm:text-sm font-bold text-slate-900 hover:bg-slate-100 dark:border-slate-700 dark:bg-[#1B212C] dark:text-slate-100 dark:hover:bg-[#222936] cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-500"
+              >
+                <Trophy className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                <span>
+                  Community Leaderboard
+                  {contributorHandle ? ` (${contributorHandle})` : ''}
+                </span>
+              </button>
+            </div>
           </section>
 
           <hr className="border-slate-200 dark:border-slate-800" />
