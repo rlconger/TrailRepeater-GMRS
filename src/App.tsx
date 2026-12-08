@@ -1,0 +1,733 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Compass, List, Map as MapIcon, RotateCcw } from 'lucide-react';
+import { CsvImportModal } from './components/CsvImportModal';
+import { EditSiteGpsModal, type SiteGpsUpdate } from './components/EditSiteGpsModal';
+import { FrequencyFilterBar } from './components/FrequencyFilterBar';
+import { HeaderBar } from './components/HeaderBar';
+import { OfflineBanner } from './components/OfflineBanner';
+import { OfflineShareModal } from './components/OfflineShareModal';
+import { RadioProfileBar } from './components/RadioProfileBar';
+import { RepeaterMapView } from './components/RepeaterMapView';
+import { SettingsModal } from './components/SettingsModal';
+import { TrailRepeaterCard } from './components/TrailRepeaterCard';
+import { LOCATION_PRESETS } from './data/starterRepeaters';
+import { useThemeEngine } from './hooks/useThemeEngine';
+import type {
+  ChannelLabelMode,
+  ChannelSetupGroup,
+  ChannelTypeFilter,
+  Repeater,
+  RepeaterWithDistance,
+  RigActivityMode,
+  ThemeMode,
+  UserCoordinates,
+} from './types/repeater';
+import {
+  calculateBearingDegrees,
+  calculateDistanceMiles,
+  degreesToCardinal,
+} from './utils/geo';
+import { calculateLosEstimate } from './utils/los';
+import {
+  buildSetupGroupKey,
+  findGmrsChannel,
+  findGmrsSimplexInterstitial,
+  groupRepeatersByChannelSetup,
+  isStandardPairRepeater,
+  isValidGmrsRepeaterFreq,
+  normalizeToneFilterKey,
+} from './utils/radioTranslator';
+import {
+  loadPreferences,
+  loadRecentlyDeleted,
+  loadRepeaters,
+  resetToStarterRepeaters,
+  savePreferences,
+  saveRecentlyDeleted,
+  saveRepeaters,
+} from './utils/storage';
+
+function presetToCoordinates(presetId: string): UserCoordinates {
+  const preset =
+    LOCATION_PRESETS.find((p) => p.id === presetId) ?? LOCATION_PRESETS[2]; // Default St. George, UT
+  return {
+    latitude: preset.latitude,
+    longitude: preset.longitude,
+    altitudeFt: preset.elevationFt,
+    source: 'simulated',
+    label: preset.label,
+    updatedAt: Date.now(),
+  };
+}
+
+function normalizeSiteKey(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+export default function App() {
+  const initialPrefs = useMemo(() => loadPreferences(), []);
+
+  const [repeaters, setRepeaters] = useState<Repeater[]>([]);
+  const [dbLoaded, setDbLoaded] = useState(false);
+
+  const [activeView, setActiveView] = useState<'list' | 'map'>('list');
+
+  const [channelLabelMode, setChannelLabelMode] = useState<ChannelLabelMode>(
+    initialPrefs.channelLabelMode
+  );
+  const [themeMode, setThemeMode] = useState<ThemeMode>(initialPrefs.themeMode);
+  const [rigActivityMode, setRigActivityMode] = useState<RigActivityMode>(
+    initialPrefs.rigActivityMode
+  );
+  const [showClosed, setShowClosed] = useState<boolean>(initialPrefs.showClosed);
+  const [locationPresetId, setLocationPresetId] = useState<string>(
+    initialPrefs.locationPresetId
+  );
+
+  const initialCoords = useMemo(
+    () =>
+      presetToCoordinates(
+        initialPrefs.locationPresetId === 'live-gps'
+          ? 'st-george'
+          : initialPrefs.locationPresetId
+      ),
+    [initialPrefs.locationPresetId]
+  );
+
+  const [userCoords, setUserCoords] = useState<UserCoordinates>(initialCoords);
+  const [userElevationFt, setUserElevationFt] = useState<number>(
+    initialCoords.altitudeFt ?? 2860
+  );
+  const [elevationSourceLabel, setElevationSourceLabel] = useState<'Preset' | 'Live GPS' | 'Manual'>('Preset');
+  const [gpsLoading, setGpsLoading] = useState(false);
+  const [gpsError, setGpsError] = useState<string | null>(null);
+
+  // "What Am I Hearing?" Filter state
+  const [selectedChannelKey, setSelectedChannelKey] = useState<string>('all');
+  const [selectedTone, setSelectedTone] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [needsGpsOnly, setNeedsGpsOnly] = useState<boolean>(false);
+  const [channelTypeFilter, setChannelTypeFilter] = useState<ChannelTypeFilter>('all');
+
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isImportOpen, setIsImportOpen] = useState(false);
+  const [recentlyDeleted, setRecentlyDeleted] = useState<Repeater[]>(() =>
+    loadRecentlyDeleted()
+  );
+  const [editingSite, setEditingSite] = useState<Repeater | null>(null);
+  const [sharingGroup, setSharingGroup] = useState<ChannelSetupGroup | null>(null);
+
+  const { resolvedTheme } = useThemeEngine(themeMode);
+
+  // Load offline-first repeater database (automatically scrubs legacy dummy coordinates)
+  useEffect(() => {
+    let active = true;
+    loadRepeaters().then((loaded) => {
+      if (active) {
+        setRepeaters(loaded);
+        setDbLoaded(true);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Persist user preferences locally
+  useEffect(() => {
+    savePreferences({
+      channelLabelMode,
+      themeMode,
+      rigActivityMode,
+      locationPresetId,
+      showClosed,
+    });
+  }, [channelLabelMode, themeMode, rigActivityMode, locationPresetId, showClosed]);
+
+  const requestLiveGps = useCallback(() => {
+    if (!('geolocation' in navigator)) {
+      setGpsError('Geolocation is not supported in this browser. Using simulated preset.');
+      return;
+    }
+
+    setGpsLoading(true);
+    setGpsError(null);
+    setLocationPresetId('live-gps');
+
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const rawAltitude = pos.coords.altitude;
+        const hasValidAltitude =
+          rawAltitude !== null &&
+          typeof rawAltitude === 'number' &&
+          !Number.isNaN(rawAltitude) &&
+          Number.isFinite(rawAltitude);
+
+        const gpsAltFt = hasValidAltitude ? Math.round(rawAltitude * 3.28084) : null;
+
+        setUserCoords((prev) => ({
+          latitude: pos.coords.latitude,
+          longitude: pos.coords.longitude,
+          altitudeFt: gpsAltFt !== null ? gpsAltFt : prev.altitudeFt,
+          accuracyMeters: pos.coords.accuracy,
+          source: 'gps',
+          label: 'Live Satellite GPS',
+          updatedAt: Date.now(),
+        }));
+
+        if (gpsAltFt !== null) {
+          setUserElevationFt(gpsAltFt);
+          setElevationSourceLabel('Live GPS');
+        }
+
+        setGpsLoading(false);
+        setGpsError(null);
+      },
+      (err) => {
+        setGpsLoading(false);
+        const reason =
+          err.code === err.PERMISSION_DENIED
+            ? 'GPS permission denied — select an I-15 corridor preset to test.'
+            : 'Unable to acquire GPS fix indoors — select an I-15 preset or retry outdoors.';
+        setGpsError(reason);
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 10000,
+        maximumAge: 15000,
+      }
+    );
+  }, []);
+
+  useEffect(() => {
+    if (initialPrefs.locationPresetId === 'live-gps') {
+      requestLiveGps();
+    }
+  }, [initialPrefs.locationPresetId, requestLiveGps]);
+
+  const handleSelectLocationPreset = (presetId: string) => {
+    setLocationPresetId(presetId);
+    setGpsError(null);
+    const coords = presetToCoordinates(presetId);
+    setUserCoords(coords);
+    if (coords.altitudeFt !== null) {
+      setUserElevationFt(coords.altitudeFt);
+      setElevationSourceLabel('Preset');
+    }
+  };
+
+  // Compute distance, bearing, and UHF Line-of-Sight viability
+  const enrichedRepeaters: RepeaterWithDistance[] = useMemo(() => {
+    return repeaters.map((r) => {
+      const hasCoords = r.hasCoordinates && r.latitude !== null && r.longitude !== null;
+      const distanceMiles = hasCoords
+        ? calculateDistanceMiles(
+            userCoords.latitude,
+            userCoords.longitude,
+            r.latitude!,
+            r.longitude!
+          )
+        : null;
+      const bearingDeg = hasCoords
+        ? calculateBearingDegrees(
+            userCoords.latitude,
+            userCoords.longitude,
+            r.latitude!,
+            r.longitude!
+          )
+        : null;
+      const cardinal = bearingDeg !== null ? degreesToCardinal(bearingDeg) : null;
+      const chSpec = findGmrsChannel(r.outputFreq);
+      const simplexSpec = !chSpec ? findGmrsSimplexInterstitial(r.outputFreq) : null;
+
+      const los =
+        distanceMiles !== null && r.elevationFt !== null
+          ? calculateLosEstimate(distanceMiles, r.elevationFt, userElevationFt)
+          : null;
+
+      return {
+        ...r,
+        hasCoordinates: hasCoords,
+        distanceMiles,
+        bearingDeg,
+        cardinal,
+        standardChannelNumber: chSpec?.standardChannel ?? simplexSpec?.channel ?? null,
+        bankChannelNumber: chSpec?.bankChannel ?? null,
+        isStandardPair: isStandardPairRepeater(r),
+        los,
+      };
+    });
+  }, [repeaters, userCoords, userElevationFt]);
+
+  const availableTones = useMemo(() => {
+    const toneSet = new Set<string>();
+    for (const r of repeaters) {
+      toneSet.add(normalizeToneFilterKey(r.txTone, r.txToneType));
+      toneSet.add(normalizeToneFilterKey(r.rxTone, r.rxToneType));
+    }
+    return Array.from(toneSet).sort((a, b) => {
+      if (a === 'CSQ') return 1;
+      if (b === 'CSQ') return -1;
+      const aIsDtcs = a.startsWith('DTCS');
+      const bIsDtcs = b.startsWith('DTCS');
+      if (aIsDtcs !== bIsDtcs) return aIsDtcs ? 1 : -1;
+      const aNum = Number.parseFloat(a);
+      const bNum = Number.parseFloat(b);
+      if (!Number.isNaN(aNum) && !Number.isNaN(bNum)) return aNum - bNum;
+      return a.localeCompare(b);
+    });
+  }, [repeaters]);
+
+  const closedCount = useMemo(
+    () => enrichedRepeaters.filter((r) => r.access === 'Closed').length,
+    [enrichedRepeaters]
+  );
+
+  const missingGpsCount = useMemo(
+    () =>
+      enrichedRepeaters.filter(
+        (r) =>
+          (showClosed || r.access !== 'Closed') &&
+          !r.hasCoordinates &&
+          !r.isMobileChannel
+      ).length,
+    [enrichedRepeaters, showClosed]
+  );
+
+  const mobileChannelCount = useMemo(
+    () =>
+      enrichedRepeaters.filter(
+        (r) => (showClosed || r.access !== 'Closed') && Boolean(r.isMobileChannel)
+      ).length,
+    [enrichedRepeaters, showClosed]
+  );
+
+  useEffect(() => {
+    if (needsGpsOnly && missingGpsCount === 0) {
+      setNeedsGpsOnly(false);
+    }
+  }, [needsGpsOnly, missingGpsCount]);
+
+  // Filter sites first, then merge/deduplicate into Unified Channel Setup Cards
+  const filteredRepeaters = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return enrichedRepeaters.filter((r) => {
+      if (!showClosed && r.access === 'Closed') return false;
+      if (needsGpsOnly && (r.hasCoordinates || r.isMobileChannel)) return false;
+      if (channelTypeFilter === 'repeaters' && r.isMobileChannel) return false;
+      if (channelTypeFilter === 'mobile' && !r.isMobileChannel) return false;
+
+      if (selectedChannelKey !== 'all') {
+        const key =
+          r.standardChannelNumber && r.bankChannelNumber
+            ? `${r.standardChannelNumber}/${r.bankChannelNumber}`
+            : null;
+        if (key !== selectedChannelKey) return false;
+      }
+
+      if (selectedTone !== 'all') {
+        const txKey = normalizeToneFilterKey(r.txTone, r.txToneType);
+        const rxKey = normalizeToneFilterKey(r.rxTone, r.rxToneType);
+        if (txKey !== selectedTone && rxKey !== selectedTone) return false;
+      }
+
+      if (q) {
+        const memStr =
+          typeof r.memoryChannel === 'number'
+            ? `ch ${r.memoryChannel} ${r.memoryChannel}`
+            : '';
+        const mobileStr = r.isMobileChannel ? 'mobile trail simplex' : 'repeater';
+        const hay = `${r.siteName} ${r.callsign} ${r.region} ${r.notes} ${r.outputFreq.toFixed(4)} ${normalizeToneFilterKey(r.txTone, r.txToneType)} ${normalizeToneFilterKey(r.rxTone, r.rxToneType)} ${memStr} ${mobileStr}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+
+      return true;
+    });
+  }, [
+    enrichedRepeaters,
+    showClosed,
+    needsGpsOnly,
+    channelTypeFilter,
+    selectedChannelKey,
+    selectedTone,
+    searchQuery,
+  ]);
+
+  const groupedSetups = useMemo(
+    () => groupRepeatersByChannelSetup(filteredRepeaters),
+    [filteredRepeaters]
+  );
+
+  const handleImportMerge = async (imported: Repeater[]) => {
+    const next = [...repeaters];
+    for (const incoming of imported) {
+      const incomingSetup = buildSetupGroupKey(incoming);
+      const incomingNameKey = normalizeSiteKey(incoming.siteName);
+      const existingIdx = next.findIndex((existing) => {
+        if (existing.id === incoming.id) return true;
+        if (buildSetupGroupKey(existing) !== incomingSetup) return false;
+        const existingNameKey = normalizeSiteKey(existing.siteName);
+        if (existingNameKey === incomingNameKey) return true;
+        if (
+          existing.latitude !== null &&
+          existing.longitude !== null &&
+          incoming.latitude !== null &&
+          incoming.longitude !== null
+        ) {
+          const dist = calculateDistanceMiles(
+            existing.latitude,
+            existing.longitude,
+            incoming.latitude,
+            incoming.longitude
+          );
+          return dist < 0.5;
+        }
+        return false;
+      });
+
+      if (existingIdx !== -1) {
+        const existing = next[existingIdx];
+        const preferIncomingGps = incoming.hasCoordinates && (!existing.hasCoordinates || !incoming.coordsAutoMatched);
+        next[existingIdx] = {
+          ...existing,
+          latitude: preferIncomingGps ? incoming.latitude : existing.latitude,
+          longitude: preferIncomingGps ? incoming.longitude : existing.longitude,
+          elevationFt: preferIncomingGps
+            ? incoming.elevationFt ?? existing.elevationFt
+            : existing.elevationFt,
+          hasCoordinates: preferIncomingGps ? true : existing.hasCoordinates,
+          coordsAutoMatched: preferIncomingGps
+            ? Boolean(incoming.coordsAutoMatched)
+            : existing.coordsAutoMatched,
+          callsign: incoming.callsign || existing.callsign,
+          notes: incoming.notes || existing.notes,
+          memoryChannel: incoming.memoryChannel ?? existing.memoryChannel,
+        };
+      } else {
+        next.push(incoming);
+      }
+    }
+    setRepeaters(next);
+    await saveRepeaters(next);
+  };
+
+  const handleImportReplace = async (imported: Repeater[]) => {
+    setRepeaters(imported);
+    await saveRepeaters(imported);
+  };
+
+  const handleResetStarter = async () => {
+    const starter = await resetToStarterRepeaters();
+    setRepeaters(starter);
+  };
+
+  const handleDeleteImported = async (id: string) => {
+    const target = repeaters.find((r) => r.id === id);
+    const updated = repeaters.filter((r) => r.id !== id);
+    setRepeaters(updated);
+    await saveRepeaters(updated);
+    if (target) {
+      const nextDeleted = [
+        target,
+        ...recentlyDeleted.filter((item) => item.id !== target.id),
+      ].slice(0, 25);
+      setRecentlyDeleted(nextDeleted);
+      saveRecentlyDeleted(nextDeleted);
+    }
+  };
+
+  const handleRestoreRecentlyDeleted = async () => {
+    if (recentlyDeleted.length === 0) return;
+    await handleImportMerge(recentlyDeleted);
+    setRecentlyDeleted([]);
+    saveRecentlyDeleted([]);
+  };
+
+  const handleSaveSiteGps = async (update: SiteGpsUpdate) => {
+    const hasCoords = update.latitude !== null && update.longitude !== null;
+    const updated = repeaters.map((r) =>
+      r.id === update.id
+        ? {
+            ...r,
+            latitude: update.latitude,
+            longitude: update.longitude,
+            elevationFt: update.elevationFt,
+            hasCoordinates: hasCoords,
+            isMobileChannel: hasCoords ? false : Boolean(r.isMobileChannel),
+            offset:
+              hasCoords && isValidGmrsRepeaterFreq(r.outputFreq) && Math.abs(r.offset) < 0.01
+                ? 5.0
+                : r.offset,
+            coordsAutoMatched: false,
+            callsign: update.callsign,
+            notes: update.notes,
+          }
+        : r
+    );
+    setRepeaters(updated);
+    await saveRepeaters(updated);
+  };
+
+  const handleToggleMobileChannel = async (id: string, isMobile: boolean) => {
+    const updated = repeaters.map((r) => {
+      if (r.id !== id) return r;
+      if (isMobile) {
+        return {
+          ...r,
+          isMobileChannel: true,
+          latitude: null,
+          longitude: null,
+          elevationFt: null,
+          hasCoordinates: false,
+          coordsAutoMatched: false,
+          offset: 0,
+          region: r.region === 'CSV Import' ? 'Mobile / Trail' : r.region,
+        };
+      }
+      return {
+        ...r,
+        isMobileChannel: false,
+        offset: isValidGmrsRepeaterFreq(r.outputFreq) && Math.abs(r.offset) < 0.01 ? 5.0 : r.offset,
+        region: r.region === 'Mobile / Trail' ? 'CSV Import' : r.region,
+      };
+    });
+    setRepeaters(updated);
+    await saveRepeaters(updated);
+  };
+
+  const activePresetMeta = LOCATION_PRESETS.find((p) => p.id === locationPresetId);
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#F4F5F7] text-slate-900 dark:bg-[#0B0D10] dark:text-slate-100">
+      <HeaderBar onOpenSettings={() => setIsSettingsOpen(true)} />
+
+      <OfflineBanner />
+
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-5 sm:px-6 sm:py-6 space-y-5">
+        {/* Corridor Context + Clean [ List View ] / [ Map View ] Switcher */}
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="min-w-0">
+            <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 dark:text-slate-50">
+              I-15 Corridor GMRS Repeaters
+            </h1>
+            <p className="mt-0.5 text-sm text-slate-600 dark:text-slate-400">
+              Southern Nevada · Northern Arizona · Utah · Near{' '}
+              <span className="font-semibold text-slate-900 dark:text-amber-400">
+                {userCoords.label}
+              </span>
+              {activePresetMeta ? ` (${activePresetMeta.corridorNote})` : ''}
+            </p>
+          </div>
+
+          {/* List View / Map View Switcher */}
+          <div
+            role="tablist"
+            aria-label="Repeater display view"
+            className="inline-flex items-center rounded-xl border border-slate-300 bg-white p-1 dark:border-slate-700 dark:bg-[#14181F] shrink-0"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeView === 'list'}
+              onClick={() => setActiveView('list')}
+              className={`inline-flex min-h-[42px] items-center gap-2 rounded-lg px-4 py-2 text-sm font-bold transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-500 ${
+                activeView === 'list'
+                  ? 'bg-slate-950 text-white dark:bg-amber-500 dark:text-slate-950'
+                  : 'text-slate-700 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white'
+              }`}
+            >
+              <List className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>List View</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeView === 'map'}
+              onClick={() => setActiveView('map')}
+              className={`inline-flex min-h-[42px] items-center gap-2 rounded-lg px-4 py-2 text-sm font-bold transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-500 ${
+                activeView === 'map'
+                  ? 'bg-slate-950 text-white dark:bg-amber-500 dark:text-slate-950'
+                  : 'text-slate-700 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white'
+              }`}
+            >
+              <MapIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>Map View</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Universal Radio Channel Labeling, GPS Position & My Elevation (ft) */}
+        <RadioProfileBar
+          channelLabelMode={channelLabelMode}
+          onChannelLabelModeChange={setChannelLabelMode}
+          locationPresetId={locationPresetId}
+          userCoords={userCoords}
+          userElevationFt={userElevationFt}
+          elevationSourceLabel={elevationSourceLabel}
+          onUserElevationChange={(elev) => {
+            setUserElevationFt(elev);
+            setElevationSourceLabel('Manual');
+          }}
+          gpsLoading={gpsLoading}
+          gpsError={gpsError}
+          onSelectLocationPreset={handleSelectLocationPreset}
+          onRequestLiveGps={requestLiveGps}
+        />
+
+        {/* "What Am I Hearing?" Channel, Tone, Mobile / Trail & Needs GPS Filter */}
+        <FrequencyFilterBar
+          selectedChannelKey={selectedChannelKey}
+          onSelectChannelKey={setSelectedChannelKey}
+          selectedTone={selectedTone}
+          onSelectTone={setSelectedTone}
+          availableTones={availableTones}
+          searchQuery={searchQuery}
+          onSearchQueryChange={setSearchQuery}
+          showClosed={showClosed}
+          onToggleShowClosed={() => setShowClosed((prev) => !prev)}
+          closedCount={closedCount}
+          needsGpsOnly={needsGpsOnly}
+          onToggleNeedsGpsOnly={() => setNeedsGpsOnly((prev) => !prev)}
+          missingGpsCount={missingGpsCount}
+          channelTypeFilter={channelTypeFilter}
+          onChangeChannelTypeFilter={setChannelTypeFilter}
+          mobileChannelCount={mobileChannelCount}
+          visibleGroupCount={groupedSetups.length}
+          visibleSiteCount={filteredRepeaters.length}
+          onClearFilters={() => {
+            setSelectedChannelKey('all');
+            setSelectedTone('all');
+            setSearchQuery('');
+            setNeedsGpsOnly(false);
+            setChannelTypeFilter('all');
+          }}
+        />
+
+        {/* Active View: Interactive Map OR Grouped Trail Cards */}
+        {!dbLoaded ? (
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {[1, 2, 3].map((idx) => (
+              <div
+                key={idx}
+                className="h-72 rounded-2xl border border-slate-200 bg-white/70 p-5 animate-pulse dark:border-slate-800 dark:bg-[#14181F]"
+              />
+            ))}
+          </div>
+        ) : activeView === 'map' ? (
+          <RepeaterMapView
+            repeaters={filteredRepeaters}
+            groupedSetups={groupedSetups}
+            userCoords={userCoords}
+            channelLabelMode={channelLabelMode}
+            onOpenOfflineShare={(grp) => setSharingGroup(grp)}
+            onEditSiteGps={(site) => setEditingSite(site)}
+          />
+        ) : groupedSetups.length > 0 ? (
+          <section
+            aria-label="Grouped GMRS channel setups sorted by closest site"
+            className="grid grid-cols-1 items-stretch gap-4 md:grid-cols-2 xl:grid-cols-3"
+          >
+            {groupedSetups.map((group, index) => (
+              <TrailRepeaterCard
+                key={group.groupKey}
+                group={group}
+                channelLabelMode={channelLabelMode}
+                rigActivityMode={rigActivityMode}
+                isNearest={
+                  index === 0 &&
+                  group.closestDistanceMiles !== null &&
+                  selectedChannelKey === 'all' &&
+                  selectedTone === 'all' &&
+                  !searchQuery &&
+                  !needsGpsOnly &&
+                  channelTypeFilter !== 'mobile'
+                }
+                onOpenOfflineShare={(grp) => setSharingGroup(grp)}
+                onEditSiteGps={(site) => setEditingSite(site)}
+                onToggleMobileChannel={handleToggleMobileChannel}
+                onDeleteImported={handleDeleteImported}
+              />
+            ))}
+          </section>
+        ) : (
+          <div className="flex flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white px-6 py-12 text-center dark:border-slate-800 dark:bg-[#14181F]">
+            <Compass
+              className="h-10 w-10 text-slate-400 dark:text-slate-500"
+              aria-hidden="true"
+            />
+            <h3 className="mt-3 text-base font-bold text-slate-900 dark:text-slate-100">
+              {channelTypeFilter === 'mobile'
+                ? 'No Mobile / Trail channels saved yet'
+                : 'No repeaters match your current filter'}
+            </h3>
+            <p className="mt-1 max-w-md text-sm text-slate-600 dark:text-slate-400">
+              {channelTypeFilter === 'mobile'
+                ? 'Import a CHIRP CSV with custom trail channels (like ADV, SIMPLEX, TRAIL, or TAC) or tap "Not a Repeater (Mobile)" on any unmatched channel.'
+                : 'Try clearing the channel, tone, type, or GPS filter, or toggle Closed repeaters if you are looking for a private club frequency.'}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedChannelKey('all');
+                setSelectedTone('all');
+                setSearchQuery('');
+                setNeedsGpsOnly(false);
+                setChannelTypeFilter('all');
+              }}
+              className="mt-4 inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400 cursor-pointer"
+            >
+              <RotateCcw className="h-4 w-4" aria-hidden="true" />
+              <span>Show All Open Channels</span>
+            </button>
+          </div>
+        )}
+      </main>
+
+      <footer className="border-t border-slate-200 bg-white/70 px-4 py-4 text-xs text-slate-500 dark:border-slate-800/80 dark:bg-[#0E1116]/70 dark:text-slate-400">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2">
+          <span>TrailRepeater GMRS · Offline-ready I-15 Corridor Directory</span>
+          <span>FCC GMRS license required for transmit · Always identify with callsign</span>
+        </div>
+      </footer>
+
+      <SettingsModal
+        isOpen={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
+        themeMode={themeMode}
+        resolvedTheme={resolvedTheme}
+        onThemeModeChange={setThemeMode}
+        rigActivityMode={rigActivityMode}
+        onRigActivityModeChange={setRigActivityMode}
+        repeaters={repeaters}
+        recentlyDeleted={recentlyDeleted}
+        onOpenCsvImport={() => setIsImportOpen(true)}
+        onRestoreRecentlyDeleted={handleRestoreRecentlyDeleted}
+        onMergeDatabase={handleImportMerge}
+        onReplaceDatabase={handleImportReplace}
+      />
+
+      <CsvImportModal
+        isOpen={isImportOpen}
+        onClose={() => setIsImportOpen(false)}
+        currentRepeaters={repeaters}
+        onImportMerge={handleImportMerge}
+        onImportReplace={handleImportReplace}
+        onResetStarter={handleResetStarter}
+      />
+
+      <EditSiteGpsModal
+        site={editingSite}
+        onClose={() => setEditingSite(null)}
+        onSave={handleSaveSiteGps}
+      />
+
+      <OfflineShareModal
+        group={sharingGroup}
+        channelLabelMode={channelLabelMode}
+        rigActivityMode={rigActivityMode}
+        onClose={() => setSharingGroup(null)}
+      />
+    </div>
+  );
+}

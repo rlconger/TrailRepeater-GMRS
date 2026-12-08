@@ -1,0 +1,319 @@
+import { lookupCorridorCoordinates } from '../data/corridorSites';
+import { STARTER_REPEATERS } from '../data/starterRepeaters';
+import type {
+  ChannelLabelMode,
+  Repeater,
+  RigActivityMode,
+  ThemeMode,
+} from '../types/repeater';
+import { isGenericBaseChannelEntry } from './csvParser';
+
+const DB_NAME = 'trailrepeater_gmrs_db';
+const DB_VERSION = 1;
+const STORE_NAME = 'repeaters';
+const LS_REPEATERS_KEY = 'trailrepeater_repeaters_v1';
+const LS_PREFS_KEY = 'trailrepeater_prefs_v2';
+const LS_PREFS_LEGACY_KEY = 'trailrepeater_prefs_v1';
+const LS_DELETED_KEY = 'trailrepeater_recently_deleted_v1';
+
+export interface UserPreferences {
+  channelLabelMode: ChannelLabelMode;
+  themeMode: ThemeMode;
+  rigActivityMode: RigActivityMode;
+  locationPresetId: string; // preset id or 'live-gps'
+  showClosed: boolean;
+}
+
+export const DEFAULT_PREFERENCES: UserPreferences = {
+  channelLabelMode: 'both',
+  themeMode: 'auto',
+  rigActivityMode: 'mobile',
+  locationPresetId: 'st-george',
+  showClosed: false,
+};
+
+/**
+ * Purges any previously cached generic/unnamed factory base channels (slots 1..30,
+ * "GMRS 462.xxx", "GMRS 467.xxx", "IMP-1".."IMP-30", "Channel 1".."Channel 30"),
+ * scrubs legacy v1 dummy coordinate placeholders, re-checks the I-15 coordinate dictionary,
+ * and normalizes `hasCoordinates`.
+ */
+function sanitizeCachedRepeaters(items: Repeater[]): {
+  cleaned: Repeater[];
+  didMigrate: boolean;
+} {
+  let didMigrate = false;
+
+  const filtered = items.filter((r) => {
+    if (isGenericBaseChannelEntry(r)) {
+      didMigrate = true;
+      return false;
+    }
+    return true;
+  });
+
+  const cleaned = filtered.map((r) => {
+    let lat = typeof r.latitude === 'number' && !Number.isNaN(r.latitude) ? r.latitude : null;
+    let lon = typeof r.longitude === 'number' && !Number.isNaN(r.longitude) ? r.longitude : null;
+    let elev = typeof r.elevationFt === 'number' && !Number.isNaN(r.elevationFt) ? r.elevationFt : null;
+    let autoMatched = Boolean(r.coordsAutoMatched);
+    let region = r.region;
+
+    // Detect legacy v1 fallback placeholder coordinates or dummy 4,500 ft elevation on imported rows
+    const isLegacyDummyCoords =
+      r.source === 'imported' &&
+      lat !== null &&
+      lon !== null &&
+      Math.abs(lat - 37.0965) < 0.0005 &&
+      Math.abs(lon - -113.5684) < 0.0005 &&
+      (elev === 4500 || elev === null);
+
+    if (isLegacyDummyCoords) {
+      lat = null;
+      lon = null;
+      elev = null;
+      didMigrate = true;
+    }
+
+    // Also update starter Mount Potosi & Utah Hill coordinates if cached from v1
+    if (r.id === 'i15-potosi-725' && (lat !== 35.9672 || lon !== -115.5019)) {
+      lat = 35.9672;
+      lon = -115.5019;
+      elev = 8514;
+      didMigrate = true;
+    }
+    if (r.id === 'i15-utahhill-625' && (lat !== 37.1358 || lon !== -113.8442 || elev !== 5300)) {
+      lat = 37.1358;
+      lon = -113.8442;
+      elev = 5300;
+      didMigrate = true;
+    }
+
+    const isMobileChannel = Boolean(r.isMobileChannel);
+
+    // For imported fixed repeater rows missing GPS (or previously auto-matched to older UtahHill/Potosi coords),
+    // re-check the built-in I-15 coordinate dictionary. Never auto-match GPS onto Mobile / Trail channels.
+    if (
+      r.source === 'imported' &&
+      !isMobileChannel &&
+      (lat === null || lon === null || autoMatched)
+    ) {
+      const match = lookupCorridorCoordinates(r.siteName, r.region, r.notes);
+      if (match) {
+        if (
+          lat !== match.latitude ||
+          lon !== match.longitude ||
+          elev !== match.elevationFt
+        ) {
+          lat = match.latitude;
+          lon = match.longitude;
+          elev = match.elevationFt;
+          autoMatched = true;
+          if (!region || region === 'Imported Corridor' || region === 'CSV Import') {
+            region = match.region;
+          }
+          didMigrate = true;
+        }
+      }
+    }
+
+    const hasCoordinates = lat !== null && lon !== null;
+    if (r.hasCoordinates !== hasCoordinates) {
+      didMigrate = true;
+    }
+
+    return {
+      ...r,
+      latitude: lat,
+      longitude: lon,
+      elevationFt: elev,
+      hasCoordinates,
+      isMobileChannel,
+      coordsAutoMatched: autoMatched,
+      region,
+    };
+  });
+
+  return { cleaned, didMigrate };
+}
+
+function openDatabase(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('IndexedDB unavailable'));
+      return;
+    }
+    const request = indexedDB.open(DB_NAME, DB_VERSION);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(STORE_NAME)) {
+        db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error ?? new Error('Failed to open IndexedDB'));
+  });
+}
+
+function readLocalFallback(): Repeater[] | null {
+  try {
+    const raw = localStorage.getItem(LS_REPEATERS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      return parsed as Repeater[];
+    }
+  } catch {
+    // ignore corrupted localStorage
+  }
+  return null;
+}
+
+function writeLocalFallback(repeaters: Repeater[]): void {
+  try {
+    localStorage.setItem(LS_REPEATERS_KEY, JSON.stringify(repeaters));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export async function loadRepeaters(): Promise<Repeater[]> {
+  try {
+    const db = await openDatabase();
+    const items = await new Promise<Repeater[]>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const store = tx.objectStore(STORE_NAME);
+      const req = store.getAll();
+      req.onsuccess = () => resolve(req.result as Repeater[]);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    if (items.length > 0) {
+      const { cleaned, didMigrate } = sanitizeCachedRepeaters(items);
+      if (didMigrate) {
+        await saveRepeaters(cleaned);
+      } else {
+        writeLocalFallback(cleaned);
+      }
+      return cleaned;
+    }
+  } catch {
+    const fallback = readLocalFallback();
+    if (fallback) {
+      const { cleaned, didMigrate } = sanitizeCachedRepeaters(fallback);
+      if (didMigrate) {
+        writeLocalFallback(cleaned);
+      }
+      return cleaned;
+    }
+  }
+
+  await saveRepeaters(STARTER_REPEATERS);
+  return STARTER_REPEATERS;
+}
+
+export async function saveRepeaters(repeaters: Repeater[]): Promise<void> {
+  writeLocalFallback(repeaters);
+  try {
+    const db = await openDatabase();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      store.clear();
+      for (const item of repeaters) {
+        store.put(item);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // localStorage mirror already written
+  }
+}
+
+export async function resetToStarterRepeaters(): Promise<Repeater[]> {
+  await saveRepeaters(STARTER_REPEATERS);
+  return STARTER_REPEATERS;
+}
+
+function migrateChannelLabelMode(raw: unknown): ChannelLabelMode {
+  if (raw === 'both' || raw === 'rptr-15-22' || raw === 'ch-23-30') {
+    return raw;
+  }
+  if (raw === 'baofeng-uv5g') return 'ch-23-30';
+  if (raw === 'btech-gmrs-pro' || raw === 'rugged-g2-mini') return 'rptr-15-22';
+  return 'both';
+}
+
+function isValidRigActivityMode(raw: unknown): raw is RigActivityMode {
+  return (
+    raw === 'mobile' ||
+    raw === 'jeep' ||
+    raw === 'moto' ||
+    raw === 'utv' ||
+    raw === 'overland' ||
+    raw === 'hiking'
+  );
+}
+
+export function loadPreferences(): UserPreferences {
+  try {
+    const raw =
+      localStorage.getItem(LS_PREFS_KEY) ?? localStorage.getItem(LS_PREFS_LEGACY_KEY);
+    if (!raw) return DEFAULT_PREFERENCES;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return {
+      channelLabelMode: migrateChannelLabelMode(
+        parsed.channelLabelMode ?? parsed.radioProfile
+      ),
+      themeMode:
+        parsed.themeMode === 'day' || parsed.themeMode === 'night' || parsed.themeMode === 'auto'
+          ? parsed.themeMode
+          : DEFAULT_PREFERENCES.themeMode,
+      rigActivityMode: isValidRigActivityMode(parsed.rigActivityMode)
+        ? parsed.rigActivityMode
+        : DEFAULT_PREFERENCES.rigActivityMode,
+      locationPresetId:
+        typeof parsed.locationPresetId === 'string'
+          ? parsed.locationPresetId
+          : DEFAULT_PREFERENCES.locationPresetId,
+      showClosed:
+        typeof parsed.showClosed === 'boolean'
+          ? parsed.showClosed
+          : DEFAULT_PREFERENCES.showClosed,
+    };
+  } catch {
+    return DEFAULT_PREFERENCES;
+  }
+}
+
+export function savePreferences(prefs: UserPreferences): void {
+  try {
+    localStorage.setItem(LS_PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadRecentlyDeleted(): Repeater[] {
+  try {
+    const raw = localStorage.getItem(LS_DELETED_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed as Repeater[];
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+export function saveRecentlyDeleted(items: Repeater[]): void {
+  try {
+    localStorage.setItem(LS_DELETED_KEY, JSON.stringify(items));
+  } catch {
+    // ignore
+  }
+}

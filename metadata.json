@@ -1,0 +1,6 @@
+{
+  "name": "TrailRepeater GMRS",
+  "description": "Offline-first GMRS repeater directory and radio channel translator for Jeep off-roaders and motorcycle riders along the I-15 corridor.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
