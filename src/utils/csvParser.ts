@@ -1,6 +1,11 @@
 import { lookupCorridorCoordinates } from '../data/corridorSites';
 import type { AccessType, Repeater, ToneType } from '../types/repeater';
-import { isValidGmrs462Freq, isValidGmrsRepeaterFreq } from './radioTranslator';
+import {
+  findNoaaWeatherChannel,
+  isNoaaWeatherFreq,
+  isValidGmrs462Freq,
+  isValidGmrsRepeaterFreq,
+} from './radioTranslator';
 
 export interface CsvParseResult {
   repeaters: Repeater[];
@@ -9,6 +14,7 @@ export interface CsvParseResult {
   autoMatchedCoordsCount: number;
   unknownCoordsCount: number;
   autoDetectedMobileCount: number;
+  autoDetectedRxOnlyCount: number;
   blankDuplexIds: string[];
   detectedFormat: 'CHIRP' | 'RepeaterBook / myGMRS' | 'Generic CSV';
 }
@@ -222,6 +228,7 @@ export function parseRepeaterCsv(csvText: string): CsvParseResult {
       autoMatchedCoordsCount: 0,
       unknownCoordsCount: 0,
       autoDetectedMobileCount: 0,
+      autoDetectedRxOnlyCount: 0,
       blankDuplexIds: [],
       detectedFormat: 'Generic CSV',
     };
@@ -282,14 +289,25 @@ export function parseRepeaterCsv(csvText: string): CsvParseResult {
   let autoMatchedCoordsCount = 0;
   let unknownCoordsCount = 0;
   let autoDetectedMobileCount = 0;
+  let autoDetectedRxOnlyCount = 0;
 
   for (let r = 1; r < lines.length; r++) {
     const row = parseCsvLine(lines[r]);
     const get = (idx: number) => (idx >= 0 && idx < row.length ? row[idx] : '');
 
-    // 1. Strict GMRS 462 MHz frequency check (462.550 - 462.725 MHz)
+    const rawDuplex = get(idxDuplex).trim();
+    const isDuplexOff = rawDuplex.toLowerCase() === 'off';
+
+    // 1. Frequency validation:
+    // Accept valid GMRS 462 MHz channels, NOAA Weather (162.400-162.550 MHz),
+    // and any explicitly transmit-disabled (Duplex = "off") VHF/UHF monitor channel.
     const freqVal = Number.parseFloat(get(idxFreq));
-    if (Number.isNaN(freqVal) || !isValidGmrs462Freq(freqVal)) {
+    const isGmrs462 = !Number.isNaN(freqVal) && isValidGmrs462Freq(freqVal);
+    const isNoaaWx = !Number.isNaN(freqVal) && isNoaaWeatherFreq(freqVal);
+    const isExplicitNonGmrsRxOnly =
+      !Number.isNaN(freqVal) && !isGmrs462 && (isNoaaWx || (isDuplexOff && freqVal >= 100 && freqVal <= 999));
+
+    if (Number.isNaN(freqVal) || (!isGmrs462 && !isExplicitNonGmrsRxOnly)) {
       skippedNonGmrs++;
       continue;
     }
@@ -312,26 +330,31 @@ export function parseRepeaterCsv(csvText: string): CsvParseResult {
       continue;
     }
 
-    const candidateSiteName = rawName || (!locationIsSlotNumber ? rawLocation : '');
+    const noaaMatch = isNoaaWx ? findNoaaWeatherChannel(freqVal) : null;
+    const candidateSiteName =
+      rawName ||
+      (!locationIsSlotNumber ? rawLocation : '') ||
+      (noaaMatch ? `NOAA ${noaaMatch.label}` : '');
     if (isGenericBaseChannelName(candidateSiteName)) {
       skippedUnnamed++;
       continue;
     }
 
-    // 3. Auto-detect Mobile / Simplex channels & parse GMRS Offset
+    // 3. Auto-detect RX Only (Duplex = "off" OR outside GMRS transmit band) & Mobile / Simplex channels
     const rawOffset = get(idxOffset).trim();
-    const rawDuplex = get(idxDuplex).trim();
-    const isBlankDuplex =
-      rawDuplex === '' ||
-      rawDuplex.toLowerCase() === 'off' ||
-      rawDuplex.toLowerCase() === 'none';
+    const isBlankDuplex = rawDuplex === '' || rawDuplex.toLowerCase() === 'none';
 
-    const isInterstitialSimplex = !isValidGmrsRepeaterFreq(freqVal);
+    const isRxOnly = isDuplexOff || !isGmrs462;
+    if (isRxOnly) {
+      autoDetectedRxOnlyCount++;
+    }
+
+    const isInterstitialSimplex = isGmrs462 && !isValidGmrsRepeaterFreq(freqVal);
     const hasMobileKeyword = detectMobileChannelKeywords(candidateSiteName, rawComment);
-    const isMobileChannel = isInterstitialSimplex || hasMobileKeyword;
+    const isMobileChannel = !isRxOnly && (isInterstitialSimplex || hasMobileKeyword);
 
-    let offset = isMobileChannel && isBlankDuplex ? 0.0 : 5.0;
-    if (rawOffset) {
+    let offset = isRxOnly || (isMobileChannel && isBlankDuplex) ? 0.0 : 5.0;
+    if (!isRxOnly && rawOffset) {
       const parsedOff = Number.parseFloat(rawOffset);
       if (!Number.isNaN(parsedOff) && parsedOff > 0.001 && parsedOff <= 10) {
         offset = rawDuplex === '-' ? -parsedOff : parsedOff;
@@ -409,7 +432,7 @@ export function parseRepeaterCsv(csvText: string): CsvParseResult {
       !(parsedLat === 0 && parsedLon === 0);
 
     const corridorMatch =
-      !hasCsvCoords && !isMobileChannel
+      !hasCsvCoords && !isMobileChannel && isGmrs462
         ? lookupCorridorCoordinates(rawName, !locationIsSlotNumber ? rawLocation : '', rawComment)
         : null;
 
@@ -424,6 +447,8 @@ export function parseRepeaterCsv(csvText: string): CsvParseResult {
       elevationFt = !Number.isNaN(parsedElev) && parsedElev > 0 ? parsedElev : null;
     } else if (isMobileChannel) {
       autoDetectedMobileCount++;
+    } else if (isRxOnly && !isGmrs462) {
+      // Non-GMRS monitor / NOAA weather channels do not need fixed GPS warnings
     } else if (corridorMatch) {
       latitude = corridorMatch.latitude;
       longitude = corridorMatch.longitude;
@@ -445,13 +470,14 @@ export function parseRepeaterCsv(csvText: string): CsvParseResult {
     const region =
       regionParts.join(', ') ||
       corridorMatch?.region ||
-      (isMobileChannel ? 'Mobile / Trail' : 'CSV Import');
+      (noaaMatch?.corridorNote ?? (isNoaaWx ? 'NOAA Weather Radio' : '')) ||
+      (isMobileChannel ? 'Mobile / Trail' : isRxOnly && !isGmrs462 ? 'RX Only Monitor' : 'CSV Import');
     const callsign = rawCall ? rawCall.toUpperCase() : '';
 
     const access = inferAccess(`${rawAccess} ${rawComment} ${siteName}`);
     const rowId = `imp-${Date.now()}-${r}-${Math.round(freqVal * 1000)}`;
 
-    if (isBlankDuplex) {
+    if (isBlankDuplex && !isRxOnly) {
       blankDuplexIds.push(rowId);
     }
 
@@ -472,6 +498,7 @@ export function parseRepeaterCsv(csvText: string): CsvParseResult {
       elevationFt,
       hasCoordinates: latitude !== null && longitude !== null,
       isMobileChannel,
+      isRxOnly,
       access,
       notes: rawComment || (coordsAutoMatched ? `Matched to ${corridorMatch?.canonicalName}` : ''),
       source: 'imported',
@@ -487,6 +514,7 @@ export function parseRepeaterCsv(csvText: string): CsvParseResult {
     autoMatchedCoordsCount,
     unknownCoordsCount,
     autoDetectedMobileCount,
+    autoDetectedRxOnlyCount,
     blankDuplexIds,
     detectedFormat,
   };
@@ -516,7 +544,8 @@ export const SAMPLE_CHIRP_CSV = `Location,Name,Frequency,Duplex,Offset,Tone,rTon
 112,IronCoun,462.700000,,0.000000,TSQL,88.5,141.3,023,NN,FM,Iron County / Cedar City corridor
 114,NLakeUT,462.675000,,0.000000,TSQL,88.5,141.3,023,NN,FM,North Utah Lake / Lake Mountain
 118,SVUT675,462.650000,,0.000000,TSQL,88.5,118.8,023,NN,FM,Unlisted named repeater test
-119,DK ADV 17,462.600000,,0.000000,TSQL,88.5,141.3,023,NN,FM,Custom adventure trail group channel`;
+119,DK ADV 17,462.600000,,0.000000,TSQL,88.5,141.3,023,NN,FM,Custom adventure trail group channel
+120,NOAA WX2,162.400000,off,0.000000,,88.5,88.5,023,NN,FM,St. George / Utah Hill NOAA Weather RX Only`;
 
 export function exportRepeatersToChirpCsv(repeaters: Repeater[]): string {
   const header =
@@ -543,12 +572,14 @@ export function exportRepeatersToChirpCsv(repeaters: Repeater[]): string {
     const esc = (s: string) => `"${String(s).replace(/"/g, '""')}"`;
 
     const isSimplex = Boolean(r.isMobileChannel) && Math.abs(r.offset) < 0.01;
+    const duplexCol = r.isRxOnly ? 'off' : isSimplex ? '' : '+';
+    const offsetCol = r.isRxOnly ? '0.0000' : r.offset.toFixed(4);
     return [
       r.memoryChannel ?? idx + 1,
       esc(r.siteName),
       r.outputFreq.toFixed(4),
-      isSimplex ? '' : '+',
-      r.offset.toFixed(4),
+      duplexCol,
+      offsetCol,
       toneMode,
       rTone,
       cTone,

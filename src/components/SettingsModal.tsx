@@ -4,13 +4,16 @@ import {
   Database,
   Download,
   FileSpreadsheet,
+  MapPin,
   Moon,
   Radio,
   RotateCcw,
   Settings,
   Share2,
+  SignalHigh,
   Sun,
   SunMoon,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react';
@@ -39,9 +42,13 @@ interface SettingsModalProps {
   onChannelLabelModeChange: (mode: ChannelLabelMode) => void;
   rigActivityMode: RigActivityMode;
   onRigActivityModeChange: (mode: RigActivityMode) => void;
+  maxRangeMiles: number;
+  onMaxRangeMilesChange: (miles: number) => void;
   repeaters: Repeater[];
   recentlyDeleted: Repeater[];
   onOpenCsvImport: () => void;
+  onLoadStarterPack: () => Promise<number>;
+  onClearDatabase: () => Promise<void>;
   onRestoreRecentlyDeleted: () => Promise<void>;
   onMergeDatabase: (incoming: Repeater[]) => Promise<void>;
   onReplaceDatabase: (incoming: Repeater[]) => Promise<void>;
@@ -86,6 +93,7 @@ function parseSharedJsonDatabase(rawText: string): Repeater[] | null {
           !Number.isNaN(r.latitude) &&
           !Number.isNaN(r.longitude),
         isMobileChannel: Boolean(r.isMobileChannel),
+        isRxOnly: Boolean(r.isRxOnly),
       }));
     }
 
@@ -130,9 +138,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onChannelLabelModeChange,
   rigActivityMode,
   onRigActivityModeChange,
+  maxRangeMiles,
+  onMaxRangeMilesChange,
   repeaters,
   recentlyDeleted,
   onOpenCsvImport,
+  onLoadStarterPack,
+  onClearDatabase,
   onRestoreRecentlyDeleted,
   onMergeDatabase,
   onReplaceDatabase,
@@ -140,6 +152,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [loadedFileName, setLoadedFileName] = useState<string | null>(null);
   const [incomingRepeaters, setIncomingRepeaters] = useState<Repeater[] | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
@@ -263,6 +276,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setStatusMessage(
       `Restored ${count} recently deleted ${count === 1 ? 'channel' : 'channels'}.`
     );
+  };
+
+  const handleLoadStarterPackClick = async () => {
+    setError(null);
+    setConfirmClear(false);
+    const loadedCount = await onLoadStarterPack();
+    setStatusMessage(
+      `Loaded I-15 Corridor Starter Pack (${loadedCount} NV/AZ/UT repeaters merged).`
+    );
+  };
+
+  const handleConfirmClearDatabase = async () => {
+    setError(null);
+    await onClearDatabase();
+    setConfirmClear(false);
+    setStatusMessage('Cleared all repeaters. Import a CHIRP CSV to build your custom database.');
   };
 
   const incomingGpsCount = incomingRepeaters
@@ -491,7 +520,76 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           <hr className="border-slate-200 dark:border-slate-800" />
 
-          {/* 3. Repeater Data & CSV */}
+          {/* 4. In-Range Max Radius */}
+          <section aria-labelledby="settings-range-heading" className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3
+                id="settings-range-heading"
+                className="flex items-center gap-1.5 text-sm font-bold text-slate-950 dark:text-slate-100"
+              >
+                <SignalHigh
+                  className="h-4 w-4 text-emerald-600 dark:text-emerald-400"
+                  aria-hidden="true"
+                />
+                <span>In-Range Max Radius</span>
+              </h3>
+              <span className="font-mono text-xs font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+                {maxRangeMiles} miles
+              </span>
+            </div>
+
+            <div
+              role="radiogroup"
+              aria-label="In-Range maximum radius presets"
+              className="grid grid-cols-3 sm:grid-cols-6 gap-1.5"
+            >
+              {[25, 40, 60, 80, 100, 150].map((mi) => {
+                const active = maxRangeMiles === mi;
+                return (
+                  <button
+                    key={mi}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => onMaxRangeMilesChange(mi)}
+                    className={`flex min-h-[38px] items-center justify-center rounded-xl border px-2 py-1.5 font-mono text-xs font-bold tabular-nums transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-emerald-500 ${
+                      active
+                        ? 'border-emerald-600 bg-emerald-600 text-white dark:border-emerald-400 dark:bg-emerald-500 dark:text-slate-950'
+                        : 'border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100 dark:border-slate-700/90 dark:bg-[#1B212C] dark:text-slate-200 dark:hover:bg-[#222936]'
+                    }`}
+                  >
+                    {mi} mi
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-3 pt-0.5">
+              <label htmlFor="settings-range-slider" className="sr-only">
+                Custom maximum radius in miles
+              </label>
+              <input
+                id="settings-range-slider"
+                type="range"
+                min={15}
+                max={150}
+                step={5}
+                value={Math.min(150, Math.max(15, maxRangeMiles))}
+                onChange={(e) => onMaxRangeMilesChange(Number(e.target.value))}
+                className="h-2 flex-1 cursor-pointer accent-emerald-600 dark:accent-emerald-400"
+              />
+            </div>
+
+            <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+              Repeaters beyond {maxRangeMiles} miles or flagged &ldquo;Likely Blocked / Out of
+              Range&rdquo; are hidden while <strong>In Range Only</strong> is active. Mobile / Trail
+              channels remain visible.
+            </p>
+          </section>
+
+          <hr className="border-slate-200 dark:border-slate-800" />
+
+          {/* 5. Repeater Data & CSV */}
           <section aria-labelledby="settings-csv-heading" className="space-y-2.5">
             <h3
               id="settings-csv-heading"
@@ -525,6 +623,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <Upload className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
             </button>
 
+            <button
+              type="button"
+              onClick={handleLoadStarterPackClick}
+              className="flex min-h-[50px] w-full items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-left transition-colors hover:border-amber-300 hover:bg-amber-50/50 dark:border-slate-700/90 dark:bg-[#161B24] dark:hover:border-amber-500/40 dark:hover:bg-amber-500/10 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-500"
+            >
+              <span className="flex items-center gap-3 min-w-0">
+                <MapPin
+                  className="h-5 w-5 shrink-0 text-sky-600 dark:text-sky-400"
+                  aria-hidden="true"
+                />
+                <span className="min-w-0">
+                  <span className="block text-sm font-bold text-slate-950 dark:text-slate-50">
+                    Load I-15 Corridor Starter Pack (NV/AZ/UT)
+                  </span>
+                  <span className="block text-xs text-slate-500 dark:text-slate-400 truncate">
+                    Optional sample pack · 14 repeaters from Las Vegas to Salt Lake City
+                  </span>
+                </span>
+              </span>
+              <Download className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
+            </button>
+
             {recentlyDeleted.length > 0 && (
               <button
                 type="button"
@@ -550,6 +670,43 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </span>
                 </span>
               </button>
+            )}
+
+            {repeaters.length > 0 && (
+              <div>
+                {confirmClear ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 dark:border-rose-500/40 dark:bg-rose-950/35">
+                    <span className="text-xs font-semibold text-rose-900 dark:text-rose-200">
+                      Remove all {repeaters.length} saved channels?
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClear(false)}
+                        className="min-h-[34px] rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#1B212C] dark:text-slate-200 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleConfirmClearDatabase}
+                        className="min-h-[34px] rounded-lg bg-rose-600 px-3 text-xs font-bold text-white hover:bg-rose-700 cursor-pointer"
+                      >
+                        Clear All
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClear(true)}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/10 cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>Clear Saved Repeater Database</span>
+                  </button>
+                )}
+              </div>
             )}
           </section>
 

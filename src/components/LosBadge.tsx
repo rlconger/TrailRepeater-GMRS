@@ -8,9 +8,14 @@ import {
 interface LosBadgeProps {
   los: LosEstimate;
   compact?: boolean;
+  pillOnly?: boolean;
 }
 
-export const LosBadge: React.FC<LosBadgeProps> = ({ los, compact = false }) => {
+export const LosBadge: React.FC<LosBadgeProps> = ({
+  los,
+  compact = false,
+  pillOnly = false,
+}) => {
   const styles =
     los.status === 'strong'
       ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-500/35 dark:bg-emerald-500/15 dark:text-emerald-300'
@@ -24,6 +29,23 @@ export const LosBadge: React.FC<LosBadgeProps> = ({ los, compact = false }) => {
       : los.status === 'fringe'
         ? Mountain
         : ShieldAlert;
+
+  if (pillOnly) {
+    const shortLabel =
+      los.status === 'strong'
+        ? 'Strong LOS'
+        : los.status === 'fringe'
+          ? 'Fringe'
+          : 'Out of Range';
+    return (
+      <span
+        className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] font-bold whitespace-nowrap ${styles}`}
+      >
+        <Icon className="h-3 w-3 shrink-0" aria-hidden="true" />
+        <span>{shortLabel}</span>
+      </span>
+    );
+  }
 
   return (
     <div className={compact ? 'space-y-1' : 'mt-1.5 space-y-1'}>
@@ -52,3 +74,4 @@ export const LosBadge: React.FC<LosBadgeProps> = ({ los, compact = false }) => {
     </div>
   );
 };
+

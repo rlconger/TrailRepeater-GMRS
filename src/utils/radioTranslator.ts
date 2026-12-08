@@ -162,6 +162,142 @@ export const GMRS_SIMPLEX_INTERSTITIAL_CHANNELS: GmrsSimplexSpec[] = [
   { channel: 7, freq: 462.7125 },
 ];
 
+export interface NoaaWeatherChannel {
+  id: string;
+  wxNumber: number; // 1..7
+  label: string; // "WX 1" .. "WX 7"
+  freq: number; // 162.400 .. 162.550 MHz
+  corridorNote: string | null;
+  isPrimaryCorridor: boolean;
+}
+
+export const NOAA_WEATHER_CHANNELS: NoaaWeatherChannel[] = [
+  {
+    id: 'noaa-wx-1',
+    wxNumber: 1,
+    label: 'WX 1',
+    freq: 162.55,
+    corridorNote: null,
+    isPrimaryCorridor: false,
+  },
+  {
+    id: 'noaa-wx-2',
+    wxNumber: 2,
+    label: 'WX 2',
+    freq: 162.4,
+    corridorNote: null,
+    isPrimaryCorridor: false,
+  },
+  {
+    id: 'noaa-wx-3',
+    wxNumber: 3,
+    label: 'WX 3',
+    freq: 162.475,
+    corridorNote: null,
+    isPrimaryCorridor: false,
+  },
+  {
+    id: 'noaa-wx-4',
+    wxNumber: 4,
+    label: 'WX 4',
+    freq: 162.425,
+    corridorNote: null,
+    isPrimaryCorridor: false,
+  },
+  {
+    id: 'noaa-wx-5',
+    wxNumber: 5,
+    label: 'WX 5',
+    freq: 162.45,
+    corridorNote: null,
+    isPrimaryCorridor: false,
+  },
+  {
+    id: 'noaa-wx-6',
+    wxNumber: 6,
+    label: 'WX 6',
+    freq: 162.5,
+    corridorNote: null,
+    isPrimaryCorridor: false,
+  },
+  {
+    id: 'noaa-wx-7',
+    wxNumber: 7,
+    label: 'WX 7',
+    freq: 162.525,
+    corridorNote: null,
+    isPrimaryCorridor: false,
+  },
+];
+
+export function findNoaaWeatherChannel(freq: number): NoaaWeatherChannel | null {
+  for (const wx of NOAA_WEATHER_CHANNELS) {
+    if (Math.abs(wx.freq - freq) < 0.002) {
+      return wx;
+    }
+  }
+  return null;
+}
+
+export function isNoaaWeatherFreq(freq: number): boolean {
+  return freq >= 162.395 && freq <= 162.555;
+}
+
+export function buildNoaaWeatherShareGroup(wx: NoaaWeatherChannel): ChannelSetupGroup {
+  const site: RepeaterWithDistance = {
+    id: wx.id,
+    callsign: 'NOAA WX',
+    siteName: `NOAA Weather ${wx.label}`,
+    region: 'US Nationwide Weather Band',
+    outputFreq: wx.freq,
+    offset: 0,
+    txTone: 'None',
+    txToneType: 'CSQ',
+    rxTone: 'None',
+    rxToneType: 'CSQ',
+    latitude: null,
+    longitude: null,
+    elevationFt: null,
+    hasCoordinates: false,
+    isMobileChannel: false,
+    isRxOnly: true,
+    access: 'Open',
+    notes: 'Standard US NOAA Weather Radio frequency · Tune in VFO mode — RX Only, No Tone (CSQ).',
+    source: 'starter',
+    distanceMiles: null,
+    bearingDeg: null,
+    cardinal: null,
+    standardChannelNumber: null,
+    bankChannelNumber: null,
+    isStandardPair: false,
+    los: null,
+  };
+
+  return {
+    groupKey: `noaa|${wx.freq.toFixed(4)}`,
+    outputFreq: wx.freq,
+    offset: 0,
+    txTone: 'None',
+    txToneType: 'CSQ',
+    rxTone: 'None',
+    rxToneType: 'CSQ',
+    standardChannelNumber: null,
+    bankChannelNumber: null,
+    isStandardPair: false,
+    closestDistanceMiles: null,
+    sites: [site],
+    hasClosedOnly: false,
+    allMissingGps: false,
+    hasAnyMissingGps: false,
+    allMobileChannels: false,
+    hasMobileChannels: false,
+    allRxOnly: true,
+    hasRxOnly: true,
+    isNoaaWeather: true,
+    importedMemoryChannels: [],
+  };
+}
+
 export function findGmrsChannel(outputFreq: number): GmrsChannelSpec | null {
   for (const ch of GMRS_REPEATER_CHANNELS) {
     if (Math.abs(ch.outputFreq - outputFreq) < 0.0015) {
@@ -189,7 +325,7 @@ export function isValidGmrsRepeaterFreq(freq: number): boolean {
 
 /**
  * Returns true for any GMRS 462 MHz channel (CH 1–7 simplex interstitials or CH 15–22 main/repeater),
- * strictly within 462.550–462.725 MHz. Ignores 155.x, 453.x, and non-GMRS frequencies.
+ * strictly within 462.550–462.725 MHz.
  */
 export function isValidGmrs462Freq(freq: number): boolean {
   return findGmrsChannel(freq) !== null || findGmrsSimplexInterstitial(freq) !== null;
@@ -220,7 +356,10 @@ export function getPrivacyCode(tone: string, toneType: ToneType): string | null 
   return code ? `Privacy Code ${code}` : null;
 }
 
-export function isStandardPairRepeater(repeater: Pick<Repeater, 'offset' | 'txTone' | 'txToneType' | 'rxTone' | 'rxToneType'>): boolean {
+export function isStandardPairRepeater(
+  repeater: Pick<Repeater, 'offset' | 'txTone' | 'txToneType' | 'rxTone' | 'rxToneType' | 'isRxOnly'>
+): boolean {
+  if (repeater.isRxOnly) return false;
   const hasStandardOffset = Math.abs(repeater.offset - 5.0) < 0.01;
   const bothCtcss = repeater.txToneType === 'CTCSS' && repeater.rxToneType === 'CTCSS';
   const sameTone =
@@ -247,23 +386,43 @@ export function formatToneDisplay(tone: string, type: ToneType, polarity?: strin
 export function formatChannelLabel(
   outputFreq: number,
   mode: ChannelLabelMode,
-  isMobileChannel = false
+  isMobileChannel = false,
+  isRxOnly = false
 ): { primary: string; secondary: string } {
+  const noaaWx = findNoaaWeatherChannel(outputFreq);
   const ch = findGmrsChannel(outputFreq);
   const simplexCh = findGmrsSimplexInterstitial(outputFreq);
   const rxFreq = outputFreq.toFixed(4);
+
+  if (noaaWx) {
+    return {
+      primary: `NOAA ${noaaWx.label}`,
+      secondary: `Weather Radio · RX Only · ${outputFreq.toFixed(3)} MHz (No Tone / CSQ)`,
+    };
+  }
+
+  if (isRxOnly && !ch && !simplexCh) {
+    return {
+      primary: `${outputFreq.toFixed(3)} MHz`,
+      secondary: 'Monitor / Scanner Channel · RX Only (Listen Only)',
+    };
+  }
 
   if (isMobileChannel) {
     if (ch) {
       return {
         primary: `GMRS CH ${ch.standardChannel}`,
-        secondary: `Mobile / Simplex Trail Channel · ${rxFreq} MHz`,
+        secondary: isRxOnly
+          ? `Monitor Only · ${rxFreq} MHz (Transmit Disabled)`
+          : `Mobile / Simplex Trail Channel · ${rxFreq} MHz`,
       };
     }
     if (simplexCh) {
       return {
         primary: `GMRS CH ${simplexCh.channel}`,
-        secondary: `Simplex Trail Channel · ${rxFreq} MHz`,
+        secondary: isRxOnly
+          ? `Monitor Only · ${rxFreq} MHz (Transmit Disabled)`
+          : `Simplex Trail Channel · ${rxFreq} MHz`,
       };
     }
     return { primary: `${rxFreq} MHz`, secondary: 'Custom Mobile / Trail Channel' };
@@ -272,12 +431,35 @@ export function formatChannelLabel(
   if (simplexCh) {
     return {
       primary: `GMRS CH ${simplexCh.channel}`,
-      secondary: `Simplex Channel · ${rxFreq} MHz`,
+      secondary: isRxOnly
+        ? `RX Only · Monitor Only · ${rxFreq} MHz`
+        : `Simplex Channel · ${rxFreq} MHz`,
     };
   }
 
   if (!ch) {
     return { primary: `${rxFreq} MHz`, secondary: 'Custom GMRS' };
+  }
+
+  if (isRxOnly) {
+    switch (mode) {
+      case 'rptr-15-22':
+        return {
+          primary: `RPTR ${ch.standardChannel}`,
+          secondary: `RX Only · Listen Only · Bank CH ${ch.bankChannel}`,
+        };
+      case 'ch-23-30':
+        return {
+          primary: `CH ${ch.bankChannel}`,
+          secondary: `RX Only · Listen Only · RPTR ${ch.standardChannel}`,
+        };
+      case 'both':
+      default:
+        return {
+          primary: `RPTR ${ch.standardChannel} / CH ${ch.bankChannel}`,
+          secondary: `RX Only · Listen Only · ${rxFreq} MHz`,
+        };
+    }
   }
 
   switch (mode) {
@@ -303,17 +485,25 @@ export function formatChannelLabel(
 export function buildSetupGroupKey(
   r: Pick<
     Repeater,
-    'outputFreq' | 'offset' | 'txTone' | 'txToneType' | 'rxTone' | 'rxToneType' | 'isMobileChannel'
+    | 'outputFreq'
+    | 'offset'
+    | 'txTone'
+    | 'txToneType'
+    | 'rxTone'
+    | 'rxToneType'
+    | 'isMobileChannel'
+    | 'isRxOnly'
   >
 ): string {
   const txKey = normalizeToneFilterKey(r.txTone, r.txToneType);
   const rxKey = normalizeToneFilterKey(r.rxTone, r.rxToneType);
   const kind = r.isMobileChannel ? 'mobile' : 'fixed';
-  return `${kind}|${r.outputFreq.toFixed(4)}|${r.offset.toFixed(2)}|${txKey}|${rxKey}`;
+  const rxMode = r.isRxOnly ? 'rxonly' : 'txrx';
+  return `${kind}|${rxMode}|${r.outputFreq.toFixed(4)}|${r.offset.toFixed(2)}|${txKey}|${rxKey}`;
 }
 
 /**
- * Group repeaters sharing the exact same Kind + Frequency + Offset + TX/RX Tone/DTCS setup
+ * Group repeaters sharing the exact same Kind + TX/RX Mode + Frequency + Offset + Tone/DTCS setup
  * into unified Channel Setup Cards. Sorts sites inside each card closest-first (known GPS above unknown),
  * and sorts the cards themselves by their closest site's distance.
  */
@@ -335,7 +525,6 @@ export function groupRepeatersByChannelSetup(
   const groups: ChannelSetupGroup[] = [];
 
   for (const [groupKey, rawSites] of map.entries()) {
-    // Sort sites inside the group: known GPS closest first, mobile/unknown below alphabetically
     const sites = [...rawSites].sort((a, b) => {
       if (a.distanceMiles !== null && b.distanceMiles !== null) {
         return a.distanceMiles - b.distanceMiles;
@@ -362,9 +551,21 @@ export function groupRepeatersByChannelSetup(
 
     const allMobileChannels = sites.every((s) => Boolean(s.isMobileChannel));
     const hasMobileChannels = sites.some((s) => Boolean(s.isMobileChannel));
+    const allRxOnly = sites.every((s) => Boolean(s.isRxOnly));
+    const hasRxOnly = sites.some((s) => Boolean(s.isRxOnly));
+    const isNoaaWeather = isNoaaWeatherFreq(first.outputFreq);
+
+    // Non-GMRS RX-Only scanner / NOAA channels do not require fixed GPS coordinates
+    const siteNeedsFixedGps = (s: RepeaterWithDistance) =>
+      !s.hasCoordinates &&
+      !s.isMobileChannel &&
+      !(Boolean(s.isRxOnly) && !isValidGmrs462Freq(s.outputFreq));
+
     const allMissingGps =
-      !allMobileChannels && sites.every((s) => !s.hasCoordinates && !s.isMobileChannel);
-    const hasAnyMissingGps = sites.some((s) => !s.hasCoordinates && !s.isMobileChannel);
+      !allMobileChannels &&
+      !(allRxOnly && !isValidGmrs462Freq(first.outputFreq)) &&
+      sites.every(siteNeedsFixedGps);
+    const hasAnyMissingGps = sites.some(siteNeedsFixedGps);
 
     groups.push({
       groupKey,
@@ -385,11 +586,14 @@ export function groupRepeatersByChannelSetup(
       hasAnyMissingGps,
       allMobileChannels,
       hasMobileChannels,
+      allRxOnly,
+      hasRxOnly,
+      isNoaaWeather,
       importedMemoryChannels,
     });
   }
 
-  // Sort unified cards: known closest distance ascending first, then mobile/trail channels, then missing GPS repeaters
+  // Sort unified cards: known closest distance ascending first, then mobile/trail, then RX-only non-GPS, then missing GPS
   groups.sort((a, b) => {
     if (a.closestDistanceMiles !== null && b.closestDistanceMiles !== null) {
       return a.closestDistanceMiles - b.closestDistanceMiles;
@@ -398,6 +602,9 @@ export function groupRepeatersByChannelSetup(
     if (b.closestDistanceMiles !== null) return 1;
     if (a.allMobileChannels !== b.allMobileChannels) {
       return a.allMobileChannels ? -1 : 1;
+    }
+    if (a.allRxOnly !== b.allRxOnly) {
+      return a.allRxOnly ? -1 : 1;
     }
     if (a.outputFreq !== b.outputFreq) return a.outputFreq - b.outputFreq;
     return a.txTone.localeCompare(b.txTone);
@@ -411,7 +618,12 @@ export function buildGroupShareText(
   mode: ChannelLabelMode,
   rigActivityMode: RigActivityMode = 'mobile'
 ): string {
-  const chLabel = formatChannelLabel(group.outputFreq, mode, group.allMobileChannels).primary;
+  const chLabel = formatChannelLabel(
+    group.outputFreq,
+    mode,
+    group.allMobileChannels,
+    group.allRxOnly
+  ).primary;
   const freq = group.outputFreq.toFixed(3);
   const txStr = formatToneDisplay(group.txTone, group.txToneType, group.dtcsPolarity);
   const rxStr = formatToneDisplay(group.rxTone, group.rxToneType, group.dtcsPolarity);
@@ -420,9 +632,13 @@ export function buildGroupShareText(
     normalizeToneFilterKey(group.txTone, group.txToneType) ===
     normalizeToneFilterKey(group.rxTone, group.rxToneType);
 
-  const toneSummary = sameTone
-    ? `TX/RX Tone: ${txStr}`
-    : `TX: ${txStr} / RX: ${rxStr}`;
+  const toneSummary = group.allRxOnly
+    ? group.rxToneType === 'CSQ'
+      ? 'No Tone (CSQ)'
+      : `RX Tone: ${rxStr}`
+    : sameTone
+      ? `TX/RX Tone: ${txStr}`
+      : `TX: ${txStr} / RX: ${rxStr}`;
 
   const siteNames = group.sites
     .slice(0, 3)
@@ -430,11 +646,15 @@ export function buildGroupShareText(
     .join(', ');
   const extraCount = group.sites.length > 3 ? ` +${group.sites.length - 3} more` : '';
   const isDirectSimplex = group.allMobileChannels && Math.abs(group.offset) < 0.01;
-  const freqDetail = isDirectSimplex
-    ? `${freq} MHz · ${getRigActivityDirectLabel(rigActivityMode)}`
-    : `${freq} MHz`;
+  const freqDetail = group.allRxOnly
+    ? `${freq} MHz · Monitor Only`
+    : isDirectSimplex
+      ? `${freq} MHz · ${getRigActivityDirectLabel(rigActivityMode)}`
+      : `${freq} MHz`;
 
-  return `${siteNames}${extraCount}: ${chLabel} (${freqDetail}) | ${toneSummary}`;
+  const rxPrefix = group.allRxOnly ? '[RX ONLY — LISTEN ONLY] ' : '';
+
+  return `${rxPrefix}${siteNames}${extraCount}: ${chLabel} (${freqDetail}) | ${toneSummary}`;
 }
 
 export function buildRadioReadoutText(
@@ -447,9 +667,24 @@ export function buildRadioReadoutText(
   tonePart: string;
   privacyHint: string | null;
 } {
+  const noaaWx = findNoaaWeatherChannel(group.outputFreq);
   const ch = findGmrsChannel(group.outputFreq);
   const simplexCh = findGmrsSimplexInterstitial(group.outputFreq);
   const directLabel = getRigActivityDirectLabel(rigActivityMode);
+
+  if (noaaWx) {
+    const channelPart = `NOAA Weather ${noaaWx.label}`;
+    const freqPart = `${noaaWx.freq.toFixed(3)} MHz (VFO Mode)`;
+    const tonePart = 'No Tone (CSQ)';
+    return {
+      spokenLine: `[RX ONLY — LISTEN ONLY] Monitor ${channelPart} • ${freqPart} • ${tonePart}`,
+      channelPart,
+      freqPart,
+      tonePart,
+      privacyHint: null,
+    };
+  }
+
   const channelPart = group.allMobileChannels
     ? ch
       ? `GMRS Channel ${ch.standardChannel} (${directLabel})`
@@ -467,16 +702,25 @@ export function buildRadioReadoutText(
     normalizeToneFilterKey(group.txTone, group.txToneType) ===
     normalizeToneFilterKey(group.rxTone, group.rxToneType);
 
-  const tonePart = sameTone
-    ? group.txToneType === 'DCS'
-      ? txStr
-      : `Tone ${txStr}`
-    : `TX ${txStr} / RX ${rxStr}`;
+  const tonePart = group.allRxOnly
+    ? group.rxToneType === 'CSQ'
+      ? 'No Tone (CSQ)'
+      : `RX Tone ${rxStr}`
+    : sameTone
+      ? group.txToneType === 'DCS'
+        ? txStr
+        : `Tone ${txStr}`
+      : `TX ${txStr} / RX ${rxStr}`;
 
-  const privacyHint = sameTone ? getPrivacyCode(group.txTone, group.txToneType) : null;
+  const privacyHint =
+    !group.allRxOnly && sameTone ? getPrivacyCode(group.txTone, group.txToneType) : null;
+
+  const spokenLine = group.allRxOnly
+    ? `[RX ONLY — LISTEN ONLY] Monitor ${channelPart} • ${freqPart} • ${tonePart}`
+    : `Tune to ${channelPart} • ${freqPart} • ${tonePart}`;
 
   return {
-    spokenLine: `Tune to ${channelPart} • ${freqPart} • ${tonePart}`,
+    spokenLine,
     channelPart,
     freqPart,
     tonePart,
@@ -488,9 +732,22 @@ export function buildQrPlainText(
   group: ChannelSetupGroup,
   rigActivityMode: RigActivityMode = 'mobile'
 ): string {
+  const noaaWx = findNoaaWeatherChannel(group.outputFreq);
   const ch = findGmrsChannel(group.outputFreq);
   const simplexCh = findGmrsSimplexInterstitial(group.outputFreq);
   const directLabel = getRigActivityDirectLabel(rigActivityMode);
+
+  if (noaaWx) {
+    return [
+      'TrailRepeater GMRS',
+      '[RX ONLY — LISTEN ONLY]',
+      `Channel: NOAA Weather ${noaaWx.label}`,
+      `Frequency: ${noaaWx.freq.toFixed(3)} MHz (VFO Mode — Transmit Disabled)`,
+      'Tone: No Tone (CSQ)',
+      ...(noaaWx.corridorNote ? [`Coverage: ${noaaWx.corridorNote}`] : []),
+    ].join('\n');
+  }
+
   const chStr = group.allMobileChannels
     ? ch
       ? `GMRS CH ${ch.standardChannel} (Simplex)`
@@ -499,11 +756,14 @@ export function buildQrPlainText(
         : 'Mobile / Trail GMRS'
     : ch
       ? `RPTR ${ch.standardChannel} / CH ${ch.bankChannel}`
-      : 'Custom GMRS';
-  const freqStr =
-    group.allMobileChannels && Math.abs(group.offset) < 0.01
+      : 'Monitor / Scanner';
+
+  const freqStr = group.allRxOnly
+    ? `${group.outputFreq.toFixed(4)} MHz (Transmit Disabled — Monitor Only)`
+    : group.allMobileChannels && Math.abs(group.offset) < 0.01
       ? `${group.outputFreq.toFixed(4)} MHz (${directLabel})`
       : `${group.outputFreq.toFixed(4)} MHz (+${group.offset.toFixed(1)} MHz)`;
+
   const txStr = formatToneDisplay(group.txTone, group.txToneType, group.dtcsPolarity);
   const rxStr = formatToneDisplay(group.rxTone, group.rxToneType, group.dtcsPolarity);
   const sameTone =
@@ -511,9 +771,11 @@ export function buildQrPlainText(
     normalizeToneFilterKey(group.rxTone, group.rxToneType);
 
   const privacy = sameTone ? getPrivacyCode(group.txTone, group.txToneType) : null;
-  const toneLine = sameTone
-    ? `TX/RX Tone: ${txStr}${privacy ? ` (${privacy})` : ''}`
-    : `TX Tone: ${txStr}\nRX Tone: ${rxStr}`;
+  const toneLine = group.allRxOnly
+    ? `RX Tone: ${rxStr}`
+    : sameTone
+      ? `TX/RX Tone: ${txStr}${privacy ? ` (${privacy})` : ''}`
+      : `TX Tone: ${txStr}\nRX Tone: ${rxStr}`;
 
   const sitesStr = group.sites
     .slice(0, 4)
@@ -522,6 +784,7 @@ export function buildQrPlainText(
 
   return [
     'TrailRepeater GMRS',
+    ...(group.allRxOnly ? ['[RX ONLY — LISTEN ONLY]'] : []),
     `${group.allMobileChannels ? 'Channel Name' : 'Site'}: ${sitesStr}`,
     `Channel: ${chStr}`,
     `Frequency: ${freqStr}`,
@@ -533,26 +796,33 @@ export function buildRepeaterShareJson(
   group: ChannelSetupGroup,
   rigActivityMode: RigActivityMode = 'mobile'
 ): string {
+  const noaaWx = findNoaaWeatherChannel(group.outputFreq);
   const ch = findGmrsChannel(group.outputFreq);
   const simplexCh = findGmrsSimplexInterstitial(group.outputFreq);
-  const isDirectSimplex = group.allMobileChannels && Math.abs(group.offset) < 0.01;
+  const isDirectSimplex = !group.allRxOnly && group.allMobileChannels && Math.abs(group.offset) < 0.01;
   const payload = {
     app: 'TrailRepeater GMRS',
-    channel: group.allMobileChannels
-      ? ch
-        ? `GMRS CH ${ch.standardChannel} (Simplex)`
-        : simplexCh
-          ? `GMRS CH ${simplexCh.channel} (Simplex)`
-          : null
-      : ch
-        ? `RPTR ${ch.standardChannel} / CH ${ch.bankChannel}`
-        : null,
+    channelMode: group.allRxOnly ? 'RX ONLY — LISTEN ONLY' : 'TX / RX (Two-Way)',
+    isRxOnly: group.allRxOnly,
+    channel: noaaWx
+      ? `NOAA Weather ${noaaWx.label}`
+      : group.allMobileChannels
+        ? ch
+          ? `GMRS CH ${ch.standardChannel} (Simplex)`
+          : simplexCh
+            ? `GMRS CH ${simplexCh.channel} (Simplex)`
+            : null
+        : ch
+          ? `RPTR ${ch.standardChannel} / CH ${ch.bankChannel}`
+          : null,
     isMobileChannel: group.allMobileChannels,
     simplexMode: isDirectSimplex ? getRigActivityDirectLabel(rigActivityMode) : undefined,
     outputFreqMHz: Number(group.outputFreq.toFixed(4)),
-    inputFreqMHz: Number((group.outputFreq + group.offset).toFixed(4)),
-    offsetMHz: group.offset,
-    txTone: formatToneDisplay(group.txTone, group.txToneType, group.dtcsPolarity),
+    inputFreqMHz: group.allRxOnly ? null : Number((group.outputFreq + group.offset).toFixed(4)),
+    offsetMHz: group.allRxOnly ? 0 : group.offset,
+    txTone: group.allRxOnly
+      ? 'Disabled (RX Only)'
+      : formatToneDisplay(group.txTone, group.txToneType, group.dtcsPolarity),
     rxTone: formatToneDisplay(group.rxTone, group.rxToneType, group.dtcsPolarity),
     standardPair: group.isStandardPair,
     sites: group.sites.map((s) => ({
@@ -561,6 +831,7 @@ export function buildRepeaterShareJson(
       region: s.region,
       memoryChannel: s.memoryChannel,
       isMobileChannel: Boolean(s.isMobileChannel),
+      isRxOnly: Boolean(s.isRxOnly),
       latitude: s.latitude,
       longitude: s.longitude,
       elevationFt: s.elevationFt,

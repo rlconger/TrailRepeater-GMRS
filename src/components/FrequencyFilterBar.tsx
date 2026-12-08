@@ -7,7 +7,10 @@ import {
   EyeOff,
   RotateCcw,
   Search,
+  SignalHigh,
   SlidersHorizontal,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import type { ChannelTypeFilter } from '../types/repeater';
 import { GMRS_REPEATER_CHANNELS } from '../utils/radioTranslator';
@@ -23,6 +26,12 @@ interface FrequencyFilterBarProps {
   showClosed: boolean;
   onToggleShowClosed: () => void;
   closedCount: number;
+  hideRxOnly: boolean;
+  onToggleHideRxOnly: () => void;
+  rxOnlyCount: number;
+  inRangeOnly: boolean;
+  onToggleInRangeOnly: () => void;
+  maxRangeMiles: number;
   needsGpsOnly: boolean;
   onToggleNeedsGpsOnly: () => void;
   missingGpsCount: number;
@@ -45,6 +54,12 @@ export const FrequencyFilterBar: React.FC<FrequencyFilterBarProps> = ({
   showClosed,
   onToggleShowClosed,
   closedCount,
+  hideRxOnly,
+  onToggleHideRxOnly,
+  rxOnlyCount,
+  inRangeOnly,
+  onToggleInRangeOnly,
+  maxRangeMiles,
   needsGpsOnly,
   onToggleNeedsGpsOnly,
   missingGpsCount,
@@ -60,7 +75,8 @@ export const FrequencyFilterBar: React.FC<FrequencyFilterBarProps> = ({
   const drawerActiveCount =
     (selectedChannelKey !== 'all' ? 1 : 0) +
     (selectedTone !== 'all' ? 1 : 0) +
-    (searchQuery.trim() !== '' ? 1 : 0);
+    (searchQuery.trim() !== '' ? 1 : 0) +
+    (hideRxOnly ? 1 : 0);
 
   const hasAnyActiveFilter =
     drawerActiveCount > 0 || needsGpsOnly || channelTypeFilter !== 'all';
@@ -102,12 +118,28 @@ export const FrequencyFilterBar: React.FC<FrequencyFilterBarProps> = ({
           />
         </button>
 
-        {/* Middle: Quick Type Pills (All | Repeaters | Mobile) + Auto-Hiding Red Needs GPS Pill */}
+        {/* Middle: In Range Only Pill + Quick Type Pills (All | Repeaters | Mobile | RX Only) + Auto-Hiding Red Needs GPS Pill */}
         <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={inRangeOnly}
+            onClick={onToggleInRangeOnly}
+            title={`Show repeaters within UHF horizon and ${maxRangeMiles} mi radius (adjust in Settings)`}
+            className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-emerald-500 ${
+              inRangeOnly
+                ? 'border-emerald-600 bg-emerald-600 text-white shadow-xs dark:border-emerald-500 dark:bg-emerald-500 dark:text-slate-950'
+                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#1B212C] dark:text-slate-300 dark:hover:bg-[#222936]'
+            }`}
+          >
+            <SignalHigh className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>In Range Only</span>
+          </button>
+
           <div
             role="radiogroup"
-            aria-label="Filter fixed repeaters or mobile trail channels"
-            className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-100/90 p-0.5 dark:border-slate-700/90 dark:bg-[#1B212C]"
+            aria-label="Filter by channel type"
+            className="inline-flex flex-wrap items-center rounded-lg border border-slate-200 bg-slate-100/90 p-0.5 dark:border-slate-700/90 dark:bg-[#1B212C]"
           >
             <button
               type="button"
@@ -149,6 +181,22 @@ export const FrequencyFilterBar: React.FC<FrequencyFilterBarProps> = ({
               <Compass className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>
                 Mobile{mobileChannelCount > 0 ? ` (${mobileChannelCount})` : ''}
+              </span>
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={channelTypeFilter === 'rx-only'}
+              onClick={() => onChangeChannelTypeFilter('rx-only')}
+              className={`inline-flex min-h-[30px] items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-500 ${
+                channelTypeFilter === 'rx-only'
+                  ? 'bg-amber-600 text-white shadow-xs dark:bg-amber-500 dark:text-slate-950'
+                  : 'text-slate-600 hover:text-amber-900 dark:text-slate-300 dark:hover:text-amber-300'
+              }`}
+            >
+              <Volume2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                RX Only{rxOnlyCount > 0 ? ` (${rxOnlyCount})` : ''}
               </span>
             </button>
           </div>
@@ -263,9 +311,9 @@ export const FrequencyFilterBar: React.FC<FrequencyFilterBarProps> = ({
               })}
             </div>
 
-            {/* Tone Dropdown + Full-Width Search Box + Open Only Toggle */}
+            {/* Tone Dropdown + Full-Width Search Box */}
             <div className="mt-2.5 grid grid-cols-1 gap-2 md:grid-cols-12">
-              <div className="md:col-span-3">
+              <div className="md:col-span-4">
                 <label htmlFor="filter-tone-select" className="sr-only">
                   Filter by Tone
                 </label>
@@ -284,7 +332,7 @@ export const FrequencyFilterBar: React.FC<FrequencyFilterBarProps> = ({
                 </select>
               </div>
 
-              <div className="relative md:col-span-6">
+              <div className="relative md:col-span-8">
                 <Search
                   className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
                   aria-hidden="true"
@@ -298,31 +346,55 @@ export const FrequencyFilterBar: React.FC<FrequencyFilterBarProps> = ({
                   className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-3 text-xs sm:text-sm text-slate-900 placeholder:text-slate-500 focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500/30 dark:border-slate-700 dark:bg-[#1B212C] dark:text-slate-100 dark:placeholder:text-slate-400"
                 />
               </div>
+            </div>
 
-              <div className="md:col-span-3">
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={showClosed}
-                  onClick={onToggleShowClosed}
-                  className={`flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-500 ${
-                    showClosed
-                      ? 'border-amber-500/60 bg-amber-50 text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-300'
-                      : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#1B212C] dark:text-slate-300 dark:hover:bg-[#222936]'
-                  }`}
-                >
-                  {showClosed ? (
-                    <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  ) : (
-                    <EyeOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  )}
-                  <span>
-                    {showClosed
-                      ? `Closed Shown (${closedCount})`
-                      : `Open Only (${closedCount} hidden)`}
-                  </span>
-                </button>
-              </div>
+            {/* Secondary Filter Switches: Open Only + Hide RX Only */}
+            <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={showClosed}
+                onClick={onToggleShowClosed}
+                className={`flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-500 ${
+                  showClosed
+                    ? 'border-amber-500/60 bg-amber-50 text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-300'
+                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#1B212C] dark:text-slate-300 dark:hover:bg-[#222936]'
+                }`}
+              >
+                {showClosed ? (
+                  <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                ) : (
+                  <EyeOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                )}
+                <span>
+                  {showClosed
+                    ? `Closed Shown (${closedCount})`
+                    : `Open Only (${closedCount} hidden)`}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={hideRxOnly}
+                onClick={onToggleHideRxOnly}
+                className={`flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-emerald-500 ${
+                  hideRxOnly
+                    ? 'border-emerald-600/70 bg-emerald-50 text-emerald-900 dark:border-emerald-500/50 dark:bg-emerald-500/15 dark:text-emerald-300'
+                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#1B212C] dark:text-slate-300 dark:hover:bg-[#222936]'
+                }`}
+              >
+                {hideRxOnly ? (
+                  <VolumeX className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                ) : (
+                  <Volume2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                )}
+                <span>
+                  {hideRxOnly
+                    ? 'Hiding RX Only (TX / RX Only)'
+                    : `Hide RX Only${rxOnlyCount > 0 ? ` (${rxOnlyCount})` : ''}`}
+                </span>
+              </button>
             </div>
           </div>
         </div>
@@ -330,3 +402,4 @@ export const FrequencyFilterBar: React.FC<FrequencyFilterBarProps> = ({
     </section>
   );
 };
+

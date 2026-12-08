@@ -6,6 +6,7 @@ import {
   Mic,
   QrCode,
   Share2,
+  Volume2,
   X,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
@@ -20,6 +21,7 @@ import {
   buildRadioReadoutText,
   buildRepeaterShareJson,
   findGmrsChannel,
+  findNoaaWeatherChannel,
 } from '../utils/radioTranslator';
 
 interface OfflineShareModalProps {
@@ -75,19 +77,22 @@ export const OfflineShareModal: React.FC<OfflineShareModalProps> = ({
 
   if (!group || !readout) return null;
 
+  const noaaWx = findNoaaWeatherChannel(group.outputFreq);
   const chSpec = findGmrsChannel(group.outputFreq);
   const primarySiteLabel = group.sites
     .slice(0, 3)
     .map((s) => (s.callsign ? `${s.siteName} (${s.callsign})` : s.siteName))
     .join(' · ');
 
-  const shareTitle = group.allMobileChannels
-    ? chSpec
-      ? `GMRS CH ${chSpec.standardChannel} Mobile (${group.outputFreq.toFixed(3)} MHz)`
-      : `GMRS Mobile ${group.outputFreq.toFixed(3)} MHz`
-    : chSpec
-      ? `GMRS RPTR ${chSpec.standardChannel} / CH ${chSpec.bankChannel} (${group.outputFreq.toFixed(3)} MHz)`
-      : `GMRS ${group.outputFreq.toFixed(3)} MHz`;
+  const shareTitle = noaaWx
+    ? `NOAA Weather ${noaaWx.label} (${noaaWx.freq.toFixed(3)} MHz) [RX ONLY]`
+    : group.allMobileChannels
+      ? chSpec
+        ? `GMRS CH ${chSpec.standardChannel} Mobile (${group.outputFreq.toFixed(3)} MHz)`
+        : `GMRS Mobile ${group.outputFreq.toFixed(3)} MHz`
+      : chSpec
+        ? `GMRS RPTR ${chSpec.standardChannel} / CH ${chSpec.bankChannel} (${group.outputFreq.toFixed(3)} MHz)${group.allRxOnly ? ' [RX ONLY]' : ''}`
+        : `${group.outputFreq.toFixed(3)} MHz${group.allRxOnly ? ' [RX ONLY]' : ''}`;
 
   const flashStatus = (msg: string) => {
     setStatusFeedback(msg);
@@ -116,13 +121,15 @@ export const OfflineShareModal: React.FC<OfflineShareModalProps> = ({
 
   const handleShareJsonFile = async () => {
     const jsonContent = buildRepeaterShareJson(group, rigActivityMode);
-    const slug = group.allMobileChannels
-      ? chSpec
-        ? `mobile-ch-${chSpec.standardChannel}`
-        : 'gmrs-mobile'
-      : chSpec
-        ? `rptr-${chSpec.standardChannel}-ch-${chSpec.bankChannel}`
-        : 'gmrs-repeater';
+    const slug = noaaWx
+      ? `noaa-wx-${noaaWx.wxNumber}`
+      : group.allMobileChannels
+        ? chSpec
+          ? `mobile-ch-${chSpec.standardChannel}`
+          : 'gmrs-mobile'
+        : chSpec
+          ? `rptr-${chSpec.standardChannel}-ch-${chSpec.bankChannel}`
+          : 'gmrs-channel';
     const fileName = `trailrepeater-${slug}.json`;
 
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
@@ -209,6 +216,13 @@ export const OfflineShareModal: React.FC<OfflineShareModalProps> = ({
 
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
+          {group.allRxOnly && (
+            <div className="flex items-center gap-2 rounded-xl border border-amber-400 bg-amber-50 px-3.5 py-2.5 text-xs font-bold text-amber-950 dark:border-amber-500/50 dark:bg-amber-500/15 dark:text-amber-300">
+              <Volume2 className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+              <span>[RX ONLY — LISTEN ONLY] Transmit disabled — monitor only.</span>
+            </div>
+          )}
+
           {/* 1. Over-the-Radio Readout Box */}
           <section
             aria-label="Over-the-Radio Readout"

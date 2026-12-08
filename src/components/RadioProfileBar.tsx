@@ -105,7 +105,7 @@ export const RadioProfileBar: React.FC<RadioProfileBarProps> = ({
               aria-hidden="true"
             />
             <label htmlFor="simulate-location-select" className="sr-only">
-              Active GPS or simulated I-15 location
+              Active GPS or simulated demo location
             </label>
             <select
               id="simulate-location-select"
@@ -121,7 +121,7 @@ export const RadioProfileBar: React.FC<RadioProfileBarProps> = ({
               className="min-h-[36px] max-w-[185px] sm:max-w-[230px] rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-900 focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500/30 dark:border-slate-700 dark:bg-[#1B212C] dark:text-slate-100 cursor-pointer truncate"
             >
               <option value="live-gps">Live GPS</option>
-              <optgroup label="Simulate I-15 Location">
+              <optgroup label="Simulate Demo Location">
                 {LOCATION_PRESETS.map((preset) => (
                   <option key={preset.id} value={preset.id}>
                     Simulate: {preset.label}

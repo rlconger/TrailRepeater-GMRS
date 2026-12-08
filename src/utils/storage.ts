@@ -22,6 +22,7 @@ export interface UserPreferences {
   rigActivityMode: RigActivityMode;
   locationPresetId: string; // preset id or 'live-gps'
   showClosed: boolean;
+  maxRangeMiles: number; // Max radius in miles for "In Range Only" mode (default 60)
 }
 
 export const DEFAULT_PREFERENCES: UserPreferences = {
@@ -30,6 +31,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   rigActivityMode: 'mobile',
   locationPresetId: 'st-george',
   showClosed: false,
+  maxRangeMiles: 60,
 };
 
 /**
@@ -90,6 +92,7 @@ function sanitizeCachedRepeaters(items: Repeater[]): {
     }
 
     const isMobileChannel = Boolean(r.isMobileChannel);
+    const isRxOnly = Boolean(r.isRxOnly);
 
     // For imported fixed repeater rows missing GPS (or previously auto-matched to older UtahHill/Potosi coords),
     // re-check the built-in I-15 coordinate dictionary. Never auto-match GPS onto Mobile / Trail channels.
@@ -129,6 +132,7 @@ function sanitizeCachedRepeaters(items: Repeater[]): {
       elevationFt: elev,
       hasCoordinates,
       isMobileChannel,
+      isRxOnly,
       coordsAutoMatched: autoMatched,
       region,
     };
@@ -208,8 +212,16 @@ export async function loadRepeaters(): Promise<Repeater[]> {
     }
   }
 
-  await saveRepeaters(STARTER_REPEATERS);
-  return STARTER_REPEATERS;
+  const fallback = readLocalFallback();
+  if (fallback && fallback.length > 0) {
+    const { cleaned, didMigrate } = sanitizeCachedRepeaters(fallback);
+    if (didMigrate) {
+      writeLocalFallback(cleaned);
+    }
+    return cleaned;
+  }
+
+  return [];
 }
 
 export async function saveRepeaters(repeaters: Repeater[]): Promise<void> {
@@ -282,6 +294,13 @@ export function loadPreferences(): UserPreferences {
         typeof parsed.showClosed === 'boolean'
           ? parsed.showClosed
           : DEFAULT_PREFERENCES.showClosed,
+      maxRangeMiles:
+        typeof parsed.maxRangeMiles === 'number' &&
+        Number.isFinite(parsed.maxRangeMiles) &&
+        parsed.maxRangeMiles >= 5 &&
+        parsed.maxRangeMiles <= 250
+          ? Math.round(parsed.maxRangeMiles)
+          : DEFAULT_PREFERENCES.maxRangeMiles,
     };
   } catch {
     return DEFAULT_PREFERENCES;

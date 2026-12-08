@@ -6,7 +6,7 @@ export type AccessType = 'Open' | 'Closed';
 
 export type ChannelLabelMode = 'both' | 'rptr-15-22' | 'ch-23-30';
 
-export type ChannelTypeFilter = 'all' | 'repeaters' | 'mobile';
+export type ChannelTypeFilter = 'all' | 'repeaters' | 'mobile' | 'rx-only';
 
 export type RigActivityMode = 'mobile' | 'jeep' | 'moto' | 'utv' | 'overland' | 'hiking';
 
@@ -20,7 +20,7 @@ export interface Repeater {
   siteName: string;
   region: string;
   outputFreq: number; // MHz, e.g., 462.725
-  offset: number; // MHz, standard GMRS is +5.0 (0 for simplex/mobile)
+  offset: number; // MHz, standard GMRS is +5.0 (0 for simplex/mobile/rx-only)
   txTone: string; // e.g., "141.3", "071", "None"
   txToneType: ToneType;
   rxTone: string; // e.g., "141.3", "071", "None"
@@ -31,6 +31,7 @@ export interface Repeater {
   elevationFt: number | null;
   hasCoordinates: boolean;
   isMobileChannel?: boolean; // True for custom Mobile / Simplex trail channels (no fixed GPS required)
+  isRxOnly?: boolean; // True for Receive-Only / Monitor-Only channels (Duplex=off or non-GMRS bands)
   access: AccessType;
   notes: string;
   source: 'starter' | 'imported';
@@ -67,6 +68,7 @@ export interface RepeaterWithDistance extends Repeater {
   bankChannelNumber: number | null; // 23..30 (repeater channels)
   isStandardPair: boolean;
   los: LosEstimate | null;
+  isInRange?: boolean;
 }
 
 export interface ChannelSetupGroup {
@@ -83,10 +85,14 @@ export interface ChannelSetupGroup {
   isStandardPair: boolean;
   closestDistanceMiles: number | null;
   sites: RepeaterWithDistance[];
+  outOfRangeSites?: RepeaterWithDistance[];
   hasClosedOnly: boolean;
   allMissingGps: boolean;
   hasAnyMissingGps: boolean;
   allMobileChannels: boolean;
   hasMobileChannels: boolean;
+  allRxOnly: boolean;
+  hasRxOnly: boolean;
+  isNoaaWeather?: boolean;
   importedMemoryChannels: number[];
 }

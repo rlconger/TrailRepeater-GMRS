@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Crosshair, MapPin, Save, X } from 'lucide-react';
+import { Crosshair, MapPin, Radio, Save, Volume2, X } from 'lucide-react';
 import type { Repeater } from '../types/repeater';
 import { formatToneDisplay } from '../utils/radioTranslator';
 
@@ -10,6 +10,7 @@ export interface SiteGpsUpdate {
   elevationFt: number | null;
   callsign: string;
   notes: string;
+  isRxOnly: boolean;
 }
 
 interface EditSiteGpsModalProps {
@@ -65,6 +66,7 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
   const [elevStr, setElevStr] = useState('');
   const [callsign, setCallsign] = useState('');
   const [notes, setNotes] = useState('');
+  const [isRxOnly, setIsRxOnly] = useState(false);
   const [locating, setLocating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [gpsStatus, setGpsStatus] = useState<string | null>(null);
@@ -81,6 +83,7 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
     setElevStr(site.elevationFt !== null ? String(site.elevationFt) : '');
     setCallsign(site.callsign ?? '');
     setNotes(site.notes ?? '');
+    setIsRxOnly(Boolean(site.isRxOnly));
     setError(null);
     setGpsStatus(null);
     setLocating(false);
@@ -199,6 +202,7 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
       elevationFt,
       callsign: callsign.trim().toUpperCase(),
       notes: notes.trim(),
+      isRxOnly,
     });
     onClose();
   };
@@ -250,6 +254,59 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+          {/* Channel Mode: TX / RX (Two-Way) vs. RX Only (Listen Only) */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50/90 p-3 dark:border-slate-800 dark:bg-[#0E1116]">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                Channel Mode
+              </span>
+              <span
+                className={`text-[11px] font-semibold ${
+                  isRxOnly
+                    ? 'text-amber-700 dark:text-amber-400'
+                    : 'text-emerald-700 dark:text-emerald-400'
+                }`}
+              >
+                {isRxOnly ? 'Transmit disabled — monitor only' : 'Two-way transmit enabled'}
+              </span>
+            </div>
+            <div
+              role="radiogroup"
+              aria-label="Channel Mode: TX / RX Two-Way vs. RX Only Listen Only"
+              className="grid grid-cols-2 gap-2"
+            >
+              <button
+                type="button"
+                role="radio"
+                aria-checked={!isRxOnly}
+                onClick={() => setIsRxOnly(false)}
+                className={`flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-emerald-500 ${
+                  !isRxOnly
+                    ? 'border-emerald-600 bg-emerald-600 text-white dark:border-emerald-500 dark:bg-emerald-500 dark:text-slate-950'
+                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-[#1B212C] dark:text-slate-300 dark:hover:bg-[#222936]'
+                }`}
+              >
+                <Radio className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>TX / RX (Two-Way)</span>
+              </button>
+
+              <button
+                type="button"
+                role="radio"
+                aria-checked={isRxOnly}
+                onClick={() => setIsRxOnly(true)}
+                className={`flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-500 ${
+                  isRxOnly
+                    ? 'border-amber-500 bg-amber-500 text-slate-950 dark:border-amber-400 dark:bg-amber-400 dark:text-slate-950'
+                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-[#1B212C] dark:text-slate-300 dark:hover:bg-[#222936]'
+                }`}
+              >
+                <Volume2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>RX Only (Listen Only)</span>
+              </button>
+            </div>
+          </div>
+
           {/* One-Tap Live Phone GPS Button */}
           <button
             type="button"
@@ -414,7 +471,7 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
             className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-slate-900 px-5 py-2 text-sm font-bold text-white hover:bg-slate-800 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400 cursor-pointer"
           >
             <Save className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>Save GPS</span>
+            <span>Save Changes</span>
           </button>
         </div>
       </form>

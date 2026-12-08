@@ -100,11 +100,12 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
   const previewStats = useMemo(() => {
     const keys = new Set(effectiveRepeaters.map((r) => buildSetupGroupKey(r)));
     const mobileCount = effectiveRepeaters.filter((r) => r.isMobileChannel).length;
+    const rxOnlyCount = effectiveRepeaters.filter((r) => r.isRxOnly).length;
     const matchedGpsCount = effectiveRepeaters.filter(
       (r) => !r.isMobileChannel && r.hasCoordinates
     ).length;
     const missingGpsCount = effectiveRepeaters.filter(
-      (r) => !r.isMobileChannel && !r.hasCoordinates
+      (r) => !r.isMobileChannel && !r.isRxOnly && !r.hasCoordinates
     ).length;
     const blankDuplexUnmatchedCount = parsed
       ? parsed.repeaters.filter((r) => blankDuplexSet.has(r.id) && !r.hasCoordinates).length
@@ -113,6 +114,7 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
     return {
       uniqueSetupCount: keys.size,
       mobileCount,
+      rxOnlyCount,
       matchedGpsCount,
       missingGpsCount,
       blankDuplexUnmatchedCount,
@@ -294,7 +296,10 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
               <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-400">
                 {previewStats.matchedGpsCount} GPS matched
                 {previewStats.mobileCount > 0
-                  ? ` · ${previewStats.mobileCount} Mobile / Trail (no GPS warning)`
+                  ? ` · ${previewStats.mobileCount} Mobile / Trail`
+                  : ''}
+                {previewStats.rxOnlyCount > 0
+                  ? ` · ${previewStats.rxOnlyCount} RX Only (Listen Only)`
                   : ''}
                 {previewStats.missingGpsCount > 0
                   ? ` · ${previewStats.missingGpsCount} fixed repeater${previewStats.missingGpsCount === 1 ? '' : 's'} missing GPS`
@@ -363,20 +368,24 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
                           </span>
                           <span
                             className={`text-[11px] ${
-                              isMobile
-                                ? 'font-semibold text-sky-700 dark:text-sky-300'
-                                : r.hasCoordinates
-                                  ? 'text-emerald-700 dark:text-emerald-400'
-                                  : 'font-semibold text-red-600 dark:text-red-400'
+                              r.isRxOnly
+                                ? 'font-semibold text-amber-700 dark:text-amber-300'
+                                : isMobile
+                                  ? 'font-semibold text-sky-700 dark:text-sky-300'
+                                  : r.hasCoordinates
+                                    ? 'text-emerald-700 dark:text-emerald-400'
+                                    : 'font-semibold text-red-600 dark:text-red-400'
                             }`}
                           >
-                            {isMobile
-                              ? 'Mobile / Simplex'
-                              : r.hasCoordinates
-                                ? r.coordsAutoMatched
-                                  ? 'I-15 GPS matched'
-                                  : 'CSV GPS'
-                                : 'GPS Unknown'}
+                            {r.isRxOnly
+                              ? 'RX Only · Listen Only'
+                              : isMobile
+                                ? 'Mobile / Simplex'
+                                : r.hasCoordinates
+                                  ? r.coordsAutoMatched
+                                    ? 'I-15 GPS matched'
+                                    : 'CSV GPS'
+                                  : 'GPS Unknown'}
                           </span>
                         </div>
 

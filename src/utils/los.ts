@@ -68,3 +68,29 @@ export function formatElevationAdvantage(advantageFt: number): string {
   if (advantageFt < -25) return `-${abs} ft below you`;
   return 'Level with you';
 }
+
+/**
+ * Determines whether a repeater or trail channel is considered "In Range":
+ * - Mobile / Trail channels stay visible (no fixed GPS required)
+ * - Non-GMRS listen-only monitor channels without fixed GPS stay visible
+ * - Fixed GPS repeaters must be within `maxRangeMiles` (default 60 mi)
+ *   AND not flagged as "Likely Blocked / Out of Range" (exceeding UHF radio horizon).
+ */
+export function isSiteInRange(
+  site: {
+    isMobileChannel?: boolean;
+    isRxOnly?: boolean;
+    hasCoordinates: boolean;
+    distanceMiles: number | null;
+    los: LosEstimate | null;
+  },
+  isGmrs462Channel: boolean,
+  maxRangeMiles: number
+): boolean {
+  if (site.isMobileChannel) return true;
+  if (site.isRxOnly && !isGmrs462Channel && !site.hasCoordinates) return true;
+  if (!site.hasCoordinates || site.distanceMiles === null) return false;
+  if (site.los && site.los.status === 'blocked') return false;
+  return site.distanceMiles <= maxRangeMiles;
+}
+
