@@ -16,6 +16,7 @@ import { WeatherTabView } from './components/WeatherTabView';
 import {
   getPackById,
   inferPackIdFromRepeaterId,
+  WESTERN_US_PACKS,
 } from './data/regionalPacks';
 import { LOCATION_PRESETS } from './data/starterRepeaters';
 import { useThemeEngine } from './hooks/useThemeEngine';
@@ -25,6 +26,7 @@ import type {
   LeaderboardEntry,
   OutboxSyncResult,
   SubmissionDraftPrefill,
+  VerifyRepeaterResult,
 } from './types/community';
 import type {
   ChannelLabelMode,
@@ -38,6 +40,7 @@ import type {
   UserCoordinates,
 } from './types/repeater';
 import {
+  applyLocalVerifications,
   fetchCommunityRepeatersFromSupabase,
   fetchContributorLeaderboardFromSupabase,
   flushPendingSubmissionsToSupabase,
@@ -46,12 +49,14 @@ import {
   loadCachedCommunityRepeaters,
   loadCachedLeaderboardEntries,
   loadContributorHandle,
+  loadLocalVerificationCounts,
   loadPendingSubmissions,
   loadSubmittedHistory,
   mergeCommunityRepeaters,
   saveContributorHandle,
   savePendingSubmissions,
   saveSubmittedHistory,
+  verifyExistingRepeater,
 } from './utils/communityService';
 import {
   calculateBearingDegrees,
@@ -179,6 +184,9 @@ export default function App() {
   const [syncingOutbox, setSyncingOutbox] = useState(false);
   const [syncBannerMessage, setSyncBannerMessage] = useState<string | null>(null);
   const [outboxSyncError, setOutboxSyncError] = useState<string | null>(null);
+  const [localVerificationCounts, setLocalVerificationCounts] = useState<Record<string, number>>(
+    () => loadLocalVerificationCounts()
+  );
 
   const pendingSubmissionsRef = useRef<CommunitySubmission[]>(pendingSubmissions);
   const isFlushingOutboxRef = useRef(false);
@@ -510,11 +518,28 @@ export default function App() {
   };
 
   // Merge built-in starter packs + user's CHIRP CSV channels + cached/live Supabase community repeaters
-  // while deduplicating identical frequency + tone + site setups
+  // while deduplicating identical frequency + tone + site setups and applying on-air verification counts
   const allMergedRepeaters = useMemo(
-    () => mergeCommunityRepeaters(repeaters, communityRepeaters),
-    [repeaters, communityRepeaters]
+    () =>
+      applyLocalVerifications(
+        mergeCommunityRepeaters(repeaters, communityRepeaters),
+        localVerificationCounts
+      ),
+    [repeaters, communityRepeaters, localVerificationCounts]
   );
+
+  // Comprehensive pool (all built-in Western US packs + active local repeaters + cachedCommunityRepeaters)
+  // used to detect duplicate/misspelled repeaters before inserting into Supabase
+  const allKnownRepeatersForDuplicateCheck = useMemo(() => {
+    const allBuiltInStarter = WESTERN_US_PACKS.flatMap((pack) => pack.repeaters);
+    return applyLocalVerifications(
+      mergeCommunityRepeaters(
+        mergeCommunityRepeaters(allMergedRepeaters, allBuiltInStarter),
+        communityRepeaters
+      ),
+      localVerificationCounts
+    );
+  }, [allMergedRepeaters, communityRepeaters, localVerificationCounts]);
 
   // Compute distance, bearing, and UHF Line-of-Sight viability
   const enrichedRepeaters: RepeaterWithDistance[] = useMemo(() => {
@@ -900,7 +925,9 @@ export default function App() {
       const hasCoords = submission.latitude !== null && submission.longitude !== null;
       const localRepeater: Repeater = {
         id: `community-${submission.id}`,
-        callsign: submission.contributorHandle.slice(0, 12).toUpperCase(),
+        callsign: (
+          submission.callsign?.trim() || submission.contributorHandle.slice(0, 12)
+        ).toUpperCase(),
         siteName: submission.repeaterName,
         region: submission.stateRegion,
         outputFreq: submission.outputFreq,
@@ -933,10 +960,35 @@ export default function App() {
     };
   };
 
+  const handleSaveLocalOnlyRepeater = async (localRepeater: Repeater) => {
+    await handleImportMerge([localRepeater]);
+    setSyncBannerMessage(`Saved "${localRepeater.siteName}" locally to this device`);
+    window.setTimeout(() => setSyncBannerMessage(null), 5000);
+  };
+
   const handleClearPendingSubmission = (id: string) => {
     const nextPending = pendingSubmissions.filter((item) => item.id !== id);
     setPendingSubmissions(nextPending);
     savePendingSubmissions(nextPending);
+    if (nextPending.length === 0) {
+      setOutboxSyncError(null);
+    }
+  };
+
+  const handleVerifyExistingRepeater = async (
+    repeater: Repeater,
+    handle: string
+  ): Promise<VerifyRepeaterResult> => {
+    const res = await verifyExistingRepeater(repeater);
+    if (res.ok) {
+      setLocalVerificationCounts(loadLocalVerificationCounts());
+      setSyncBannerMessage('Verified! Thanks for keeping the database clean');
+      window.setTimeout(() => setSyncBannerMessage(null), 6000);
+      if (res.source === 'supabase-rpc' && (typeof navigator === 'undefined' || navigator.onLine)) {
+        await refreshCommunityData(handle);
+      }
+    }
+    return res;
   };
 
   const handleDeleteImported = async (id: string) => {
@@ -1031,6 +1083,7 @@ export default function App() {
   return (
     <div className="min-h-screen flex flex-col bg-[#F4F5F7] text-slate-900 dark:bg-[#0B0D10] dark:text-slate-100">
       <HeaderBar
+        onOpenAddRepeater={() => setSubmissionDraft({ kind: 'new-repeater' })}
         onOpenSettings={() => setIsSettingsOpen(true)}
         onOpenLeaderboard={() => {
           setIsLeaderboardOpen(true);
@@ -1432,6 +1485,7 @@ export default function App() {
       <CommunitySubmissionModal
         isOpen={submissionDraft !== null}
         prefill={submissionDraft}
+        existingRepeaters={allKnownRepeatersForDuplicateCheck}
         contributorHandle={contributorHandle}
         onSaveContributorHandle={handleSaveContributorHandle}
         pendingSubmissionCount={pendingSubmissions.length}
@@ -1439,6 +1493,8 @@ export default function App() {
         outboxSyncError={outboxSyncError}
         outboxSyncSuccess={syncBannerMessage}
         onSyncPendingNow={flushOfflineOutbox}
+        onVerifyExistingRepeater={handleVerifyExistingRepeater}
+        onSaveLocalOnly={handleSaveLocalOnlyRepeater}
         onClose={() => setSubmissionDraft(null)}
         onSubmitRepeater={handleCommunitySubmit}
       />

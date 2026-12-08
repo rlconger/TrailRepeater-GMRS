@@ -1,32 +1,34 @@
 import React from 'react';
-import { Radio, Settings, Trophy } from 'lucide-react';
+import { Plus, Radio, Settings, Trophy } from 'lucide-react';
 
 interface HeaderBarProps {
+  onOpenAddRepeater: () => void;
   onOpenSettings: () => void;
   onOpenLeaderboard: () => void;
   pendingSubmissionCount?: number;
 }
 
 export const HeaderBar: React.FC<HeaderBarProps> = ({
+  onOpenAddRepeater,
   onOpenSettings,
   onOpenLeaderboard,
   pendingSubmissionCount = 0,
 }) => {
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-md dark:border-slate-800 dark:bg-[#0E1116]/95">
-      <div className="mx-auto flex h-15 sm:h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6">
+      <div className="mx-auto flex h-15 sm:h-16 max-w-7xl items-center justify-between gap-2 sm:gap-3 px-4 sm:px-6">
         {/* Brand Logo & Title */}
-        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <div className="flex h-9 w-9 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-600 dark:bg-amber-500/20 dark:text-amber-400">
             <Radio className="h-5 w-5 sm:h-6 sm:w-6" aria-hidden="true" />
           </div>
-          <span className="font-display text-xl sm:text-2xl font-extrabold tracking-tight text-slate-950 dark:text-slate-50 whitespace-nowrap">
+          <span className="font-display text-lg sm:text-2xl font-extrabold tracking-tight text-slate-950 dark:text-slate-50 truncate">
             TrailRepeater GMRS
           </span>
         </div>
 
-        {/* Right Actions: Community Trophy + Settings Gear */}
-        <div className="flex items-center gap-2 shrink-0">
+        {/* Right Actions: Leaderboard Trophy + Prominent "+ Add" + Settings Gear */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             type="button"
             onClick={onOpenLeaderboard}
@@ -52,6 +54,17 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 
           <button
             type="button"
+            onClick={onOpenAddRepeater}
+            aria-label="Add a single repeater"
+            title="Add Single Repeater"
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-xl bg-slate-950 px-3 sm:px-3.5 text-xs sm:text-sm font-bold text-white shadow-xs transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400 whitespace-nowrap cursor-pointer"
+          >
+            <Plus className="h-4 w-4 shrink-0 stroke-[2.5]" aria-hidden="true" />
+            <span>Add</span>
+          </button>
+
+          <button
+            type="button"
             onClick={onOpenSettings}
             aria-label="Open Settings and Data"
             title="Settings & Data"
@@ -64,4 +77,3 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
     </header>
   );
 };
-

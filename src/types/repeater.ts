@@ -37,6 +37,8 @@ export interface Repeater {
   access: AccessType;
   notes: string;
   source: 'starter' | 'imported' | 'community';
+  communityId?: string; // Raw Supabase community_repeaters row ID for RPC verification
+  verifiedCount?: number; // Number of on-air verifications by riders
   packId?: RegionalPackId; // Built-in Western US starter pack identifier
   memoryChannel?: number; // Exact CHIRP programmed memory slot (e.g. 106)
   coordsAutoMatched?: boolean; // True when coordinates came from corridor dictionary

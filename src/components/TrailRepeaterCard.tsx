@@ -230,6 +230,12 @@ const CompactSiteRow: React.FC<CompactSiteRowProps> = ({
                 </span>
               </>
             )}
+            {typeof site.verifiedCount === 'number' && site.verifiedCount > 1 && (
+              <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800 dark:border-emerald-500/35 dark:bg-emerald-500/15 dark:text-emerald-300 whitespace-nowrap">
+                <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span>Verified by {site.verifiedCount} riders</span>
+              </span>
+            )}
           </div>
 
           {site.notes && (

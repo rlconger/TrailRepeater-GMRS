@@ -1,12 +1,18 @@
 import { supabase } from '../lib/supabase';
 import type {
   CommunitySubmission,
+  DuplicateMatchCandidate,
   LeaderboardEntry,
   RawLeaderboardRow,
+  VerifyRepeaterResult,
 } from '../types/community';
 import type { Repeater, ToneType } from '../types/repeater';
 import { calculateDistanceMiles } from './geo';
-import { buildSetupGroupKey, formatToneDisplay } from './radioTranslator';
+import {
+  buildSetupGroupKey,
+  formatToneDisplay,
+  normalizeToneFilterKey,
+} from './radioTranslator';
 
 const LS_DEVICE_ID_KEY = 'contributor_device_id';
 const LS_CONTRIBUTOR_HANDLE_KEY = 'contributor_handle';
@@ -16,6 +22,7 @@ const LS_LEGACY_PENDING_KEY = 'trailrepeater_pending_submissions_v1';
 const LS_SUBMITTED_HISTORY_KEY = 'trailrepeater_submitted_history_v1';
 const LS_CACHED_COMMUNITY_REPEATERS_KEY = 'cachedCommunityRepeaters';
 const LS_CACHED_LEADERBOARD_KEY = 'cachedContributorLeaderboard';
+const LS_LOCAL_VERIFICATIONS_KEY = 'trailrepeater_local_verifications_v1';
 
 function generateUuid(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -221,11 +228,19 @@ export function mapSupabaseRowToRepeater(row: Record<string, unknown>, index: nu
   const hasCoordinates = latitude !== null && longitude !== null;
 
   const handle = String(row.contributor_handle ?? row.callsign ?? 'COMMUNITY').trim();
-  const rowId = String(row.id ?? `${rawName}-${outputFreq}-${index}`);
+  const rawDbId =
+    row.id !== undefined && row.id !== null && String(row.id).trim() !== ''
+      ? String(row.id).trim()
+      : undefined;
+  const rowId = rawDbId ?? `${rawName}-${outputFreq}-${index}`;
+  const verifiedRaw = parseNullableNumber(row.verified_count);
+  const verifiedCount = verifiedRaw !== null ? Math.max(0, Math.round(verifiedRaw)) : undefined;
 
   return {
     id: `community-${rowId}`,
-    callsign: handle.slice(0, 16).toUpperCase() || 'COMMUNITY',
+    communityId: rawDbId,
+    verifiedCount,
+    callsign: String(row.callsign ?? handle).slice(0, 16).toUpperCase() || 'COMMUNITY',
     siteName: rawName,
     region: rawRegion || 'Community',
     outputFreq: Number(outputFreq.toFixed(4)),
@@ -366,7 +381,7 @@ export async function insertSubmissionToSupabase(
       ? 'None'
       : String(submission.rxTone).trim();
 
-  const payload = {
+  const payload: Record<string, unknown> = {
     contributor_handle: cleanedHandle,
     contributor_device_id: deviceId,
     name: String(submission.repeaterName ?? '').trim(),
@@ -381,6 +396,10 @@ export async function insertSubmissionToSupabase(
     elevation_ft: elevationFt,
     is_rx_only: isRxOnly,
   };
+
+  if (submission.status) {
+    payload.status = submission.status;
+  }
 
   try {
     const { error } = await supabase.from('community_repeaters').insert(payload);
@@ -563,23 +582,300 @@ export function mergeCommunityRepeaters(
 
     if (existingIdx !== -1) {
       const existing = merged[existingIdx];
-      // Enrich local entry if it was missing GPS and community entry supplies coordinates
-      if (!existing.hasCoordinates && incoming.hasCoordinates) {
-        merged[existingIdx] = {
-          ...existing,
-          latitude: incoming.latitude,
-          longitude: incoming.longitude,
-          elevationFt: incoming.elevationFt ?? existing.elevationFt,
-          hasCoordinates: true,
-          coordsAutoMatched: false,
-        };
-      }
+      const mergedVerifiedCount = Math.max(
+        existing.verifiedCount ?? 0,
+        incoming.verifiedCount ?? 0
+      );
+      merged[existingIdx] = {
+        ...existing,
+        communityId: existing.communityId ?? incoming.communityId,
+        verifiedCount: mergedVerifiedCount > 0 ? mergedVerifiedCount : existing.verifiedCount,
+        // Enrich local entry if it was missing GPS and community entry supplies coordinates
+        latitude: !existing.hasCoordinates && incoming.hasCoordinates ? incoming.latitude : existing.latitude,
+        longitude: !existing.hasCoordinates && incoming.hasCoordinates ? incoming.longitude : existing.longitude,
+        elevationFt:
+          !existing.hasCoordinates && incoming.hasCoordinates
+            ? incoming.elevationFt ?? existing.elevationFt
+            : existing.elevationFt,
+        hasCoordinates: existing.hasCoordinates || incoming.hasCoordinates,
+        coordsAutoMatched:
+          !existing.hasCoordinates && incoming.hasCoordinates ? false : existing.coordsAutoMatched,
+      };
     } else {
       merged.push(incoming);
     }
   }
 
   return merged;
+}
+
+/**
+ * Strips common mountain/repeater filler tokens ("Mt.", "Mtn", "Mount", "Peak", "Repeater", "RPTR")
+ * so typos like "Mt. Potisi" and "Mount Potosi" compare directly via Levenshtein distance.
+ */
+export function normalizeRepeaterNameForFuzzy(name: string): string {
+  const stripped = name
+    .toLowerCase()
+    .replace(/\b(mt\.?|mtn\.?|mount|peak|repeater|rptr)\b/gi, ' ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .replace(/\s+/g, ' ');
+
+  if (stripped.length >= 2) {
+    return stripped;
+  }
+
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .replace(/\s+/g, ' ');
+}
+
+export function levenshteinDistance(a: string, b: string): number {
+  if (a === b) return 0;
+  if (a.length === 0) return b.length;
+  if (b.length === 0) return a.length;
+
+  const prev = new Array<number>(b.length + 1);
+  const curr = new Array<number>(b.length + 1);
+
+  for (let j = 0; j <= b.length; j++) {
+    prev[j] = j;
+  }
+
+  for (let i = 1; i <= a.length; i++) {
+    curr[0] = i;
+    const chA = a.charCodeAt(i - 1);
+    for (let j = 1; j <= b.length; j++) {
+      const cost = chA === b.charCodeAt(j - 1) ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+    }
+    for (let j = 0; j <= b.length; j++) {
+      prev[j] = curr[j];
+    }
+  }
+
+  return prev[b.length];
+}
+
+/**
+ * Detects potential duplicate or misspelled repeaters before inserting into Supabase:
+ * 1. Physical + RF Match: Same frequency + same TX tone/DTCS + within 2.0 miles (regardless of name).
+ * 2. Fuzzy Name + Frequency Match: Same frequency + normalized names within Levenshtein distance <= 2
+ *    within 15 miles (or when GPS is omitted on either side).
+ */
+export function findDuplicateRepeaterMatch(
+  draft: {
+    repeaterName: string;
+    outputFreq: number;
+    txTone: string;
+    txToneType: ToneType;
+    latitude: number | null;
+    longitude: number | null;
+  },
+  existingRepeaters: Repeater[]
+): DuplicateMatchCandidate | null {
+  const draftToneKey = normalizeToneFilterKey(draft.txTone, draft.txToneType);
+  const draftNormName = normalizeRepeaterNameForFuzzy(draft.repeaterName);
+  const seenIds = new Set<string>();
+  const matches: DuplicateMatchCandidate[] = [];
+
+  for (const existing of existingRepeaters) {
+    if (seenIds.has(existing.id)) continue;
+    seenIds.add(existing.id);
+
+    if (Math.abs(existing.outputFreq - draft.outputFreq) >= 0.0015) {
+      continue;
+    }
+
+    const distanceMiles =
+      draft.latitude !== null &&
+      draft.longitude !== null &&
+      existing.hasCoordinates &&
+      existing.latitude !== null &&
+      existing.longitude !== null
+        ? calculateDistanceMiles(
+            draft.latitude,
+            draft.longitude,
+            existing.latitude,
+            existing.longitude
+          )
+        : null;
+
+    const existingToneKey = normalizeToneFilterKey(existing.txTone, existing.txToneType);
+    const sameTxTone = draftToneKey === existingToneKey;
+
+    // 1. Physical + RF Match (within 2.0 miles, same freq & TX tone, regardless of name spelling)
+    if (sameTxTone && distanceMiles !== null && distanceMiles <= 2.0) {
+      matches.push({
+        repeater: existing,
+        matchType: 'physical-rf',
+        distanceMiles,
+        editDistance: null,
+        reason: `Same frequency & TX tone within ${distanceMiles < 0.1 ? '<0.1' : distanceMiles.toFixed(1)} mi`,
+      });
+      continue;
+    }
+
+    // 2. Fuzzy Name + Frequency Match (Levenshtein <= 2 within 15 miles)
+    const existingNormName = normalizeRepeaterNameForFuzzy(existing.siteName);
+    if (draftNormName.length >= 2 && existingNormName.length >= 2) {
+      const editDistance = levenshteinDistance(draftNormName, existingNormName);
+      const minLen = Math.min(draftNormName.length, existingNormName.length);
+      // Allow up to 2 character edits for normal names (4+ chars), and prevent 2-char unrelated codes colliding
+      const maxAllowedEdits = minLen >= 4 ? 2 : minLen === 3 ? 1 : 0;
+
+      if (editDistance <= maxAllowedEdits && (distanceMiles === null || distanceMiles <= 15.0)) {
+        matches.push({
+          repeater: existing,
+          matchType: 'fuzzy-name',
+          distanceMiles,
+          editDistance,
+          reason:
+            editDistance === 0
+              ? 'Matching repeater name on the same frequency'
+              : `Very similar name (${editDistance} ${editDistance === 1 ? 'character' : 'characters'} apart) on the same frequency`,
+        });
+      }
+    }
+  }
+
+  if (matches.length === 0) return null;
+
+  matches.sort((a, b) => {
+    // Prefer Physical + RF matches first
+    if (a.matchType !== b.matchType) {
+      return a.matchType === 'physical-rf' ? -1 : 1;
+    }
+    // Prefer community repeaters when tied so RPC verification increments live DB count
+    const aIsCommunity = Boolean(a.repeater.communityId);
+    const bIsCommunity = Boolean(b.repeater.communityId);
+    if (aIsCommunity !== bIsCommunity && a.distanceMiles === b.distanceMiles) {
+      return aIsCommunity ? -1 : 1;
+    }
+    const distA = a.distanceMiles ?? 9999;
+    const distB = b.distanceMiles ?? 9999;
+    if (Math.abs(distA - distB) > 0.05) {
+      return distA - distB;
+    }
+    return (a.editDistance ?? 0) - (b.editDistance ?? 0);
+  });
+
+  return matches[0];
+}
+
+export function loadLocalVerificationCounts(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(LS_LOCAL_VERIFICATIONS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      return parsed as Record<string, number>;
+    }
+    return {};
+  } catch {
+    return {};
+  }
+}
+
+export function recordLocalVerification(repeaterId: string, baseCount = 1): Record<string, number> {
+  const current = loadLocalVerificationCounts();
+  const nextCount = Math.max(current[repeaterId] ?? baseCount, baseCount) + 1;
+  const updated = { ...current, [repeaterId]: nextCount };
+  try {
+    localStorage.setItem(LS_LOCAL_VERIFICATIONS_KEY, JSON.stringify(updated));
+  } catch {
+    // ignore storage errors
+  }
+  return updated;
+}
+
+export function applyLocalVerifications(
+  repeaters: Repeater[],
+  localCounts: Record<string, number>
+): Repeater[] {
+  if (Object.keys(localCounts).length === 0) return repeaters;
+  return repeaters.map((r) => {
+    const localCount = localCounts[r.id];
+    if (!localCount) return r;
+    const mergedCount = Math.max(r.verifiedCount ?? 0, localCount);
+    return mergedCount !== r.verifiedCount ? { ...r, verifiedCount: mergedCount } : r;
+  });
+}
+
+/**
+ * Confirms an existing repeater is active instead of inserting a duplicate.
+ * Calls Supabase RPC `verify_community_repeater(id)` for community repeaters,
+ * or logs a local verification for built-in/offline repeaters.
+ */
+export async function verifyExistingRepeater(
+  repeater: Repeater
+): Promise<VerifyRepeaterResult> {
+  const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
+
+  if (repeater.communityId && isOnline) {
+    const targetId = repeater.communityId;
+    const paramCandidates: Record<string, unknown>[] = [
+      { id: targetId },
+      { repeater_id: targetId },
+      { p_id: targetId },
+    ];
+
+    let lastError: string | undefined;
+
+    for (const args of paramCandidates) {
+      try {
+        const { error } = await supabase.rpc('verify_community_repeater', args);
+        if (!error) {
+          const updatedLocal = recordLocalVerification(
+            repeater.id,
+            Math.max(1, repeater.verifiedCount ?? 1)
+          );
+          return {
+            ok: true,
+            source: 'supabase-rpc',
+            verifiedCount: updatedLocal[repeater.id],
+          };
+        }
+
+        // Only try alternate parameter names if PostgREST says signature mismatch (PGRST202)
+        if (error.code === 'PGRST202') {
+          lastError = formatSupabaseError(error);
+          continue;
+        }
+
+        return {
+          ok: false,
+          source: 'supabase-rpc',
+          errorMessage: formatSupabaseError(error),
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          source: 'supabase-rpc',
+          errorMessage: err instanceof Error ? err.message : 'Network error verifying repeater',
+        };
+      }
+    }
+
+    return {
+      ok: false,
+      source: 'supabase-rpc',
+      errorMessage: lastError ?? 'Could not invoke verify_community_repeater RPC',
+    };
+  }
+
+  // Built-in starter repeater or offline: record local on-air verification
+  const updatedLocal = recordLocalVerification(
+    repeater.id,
+    Math.max(1, repeater.verifiedCount ?? 1)
+  );
+  return {
+    ok: true,
+    source: 'local',
+    verifiedCount: updatedLocal[repeater.id],
+  };
 }
 
 /**

@@ -1,4 +1,4 @@
-import type { ToneType } from './repeater';
+import type { Repeater, ToneType } from './repeater';
 
 export type SubmissionKind = 'new-repeater' | 'gps-fix';
 
@@ -24,6 +24,7 @@ export interface CommunitySubmission {
   longitude: number | null;
   elevationFt: number | null;
   accessStatus: SubmissionAccessStatus;
+  status?: 'active' | 'pending';
   notes?: string;
   createdAt: string; // ISO-8601 timestamp
   syncStatus: SubmissionSyncStatus;
@@ -71,5 +72,22 @@ export interface CommunitySubmitResult {
 export interface OutboxSyncResult {
   syncedCount: number;
   remainingCount: number;
+  errorMessage?: string;
+}
+
+export type DuplicateMatchType = 'physical-rf' | 'fuzzy-name';
+
+export interface DuplicateMatchCandidate {
+  repeater: Repeater;
+  matchType: DuplicateMatchType;
+  distanceMiles: number | null;
+  editDistance: number | null;
+  reason: string;
+}
+
+export interface VerifyRepeaterResult {
+  ok: boolean;
+  source: 'supabase-rpc' | 'local';
+  verifiedCount?: number;
   errorMessage?: string;
 }
