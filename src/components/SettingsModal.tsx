@@ -5,6 +5,7 @@ import {
   Download,
   FileSpreadsheet,
   Moon,
+  Radio,
   RotateCcw,
   Settings,
   Share2,
@@ -14,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  ChannelLabelMode,
   Repeater,
   ResolvedTheme,
   RigActivityMode,
@@ -21,6 +23,7 @@ import type {
 } from '../types/repeater';
 import { isGenericBaseChannelEntry } from '../utils/csvParser';
 import {
+  CHANNEL_LABEL_OPTIONS,
   getRigActivityDirectLabel,
   RIG_ACTIVITY_OPTIONS,
 } from '../utils/radioTranslator';
@@ -32,6 +35,8 @@ interface SettingsModalProps {
   themeMode: ThemeMode;
   resolvedTheme: ResolvedTheme;
   onThemeModeChange: (mode: ThemeMode) => void;
+  channelLabelMode: ChannelLabelMode;
+  onChannelLabelModeChange: (mode: ChannelLabelMode) => void;
   rigActivityMode: RigActivityMode;
   onRigActivityModeChange: (mode: RigActivityMode) => void;
   repeaters: Repeater[];
@@ -121,6 +126,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   themeMode,
   resolvedTheme,
   onThemeModeChange,
+  channelLabelMode,
+  onChannelLabelModeChange,
   rigActivityMode,
   onRigActivityModeChange,
   repeaters,
@@ -293,7 +300,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 Settings &amp; Data
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                Display theme, CSV imports &amp; offline database sync
+                Theme, radio labeling, rig profile, CSV &amp; offline sync
               </p>
             </div>
           </div>
@@ -375,7 +382,62 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           <hr className="border-slate-200 dark:border-slate-800" />
 
-          {/* 2. My Rig / Activity Profile */}
+          {/* 2. Radio Channel Labeling */}
+          <section aria-labelledby="settings-channel-label-heading" className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <h3
+                id="settings-channel-label-heading"
+                className="flex items-center gap-1.5 text-sm font-bold text-slate-950 dark:text-slate-100"
+              >
+                <Radio className="h-4 w-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                <span>Radio Channel Labeling</span>
+              </h3>
+              <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                462.550–462.725 MHz
+              </span>
+            </div>
+
+            <div
+              role="radiogroup"
+              aria-label="Select universal GMRS channel numbering format"
+              className="grid grid-cols-1 gap-2 sm:grid-cols-3"
+            >
+              {CHANNEL_LABEL_OPTIONS.map((opt) => {
+                const active = channelLabelMode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => onChannelLabelModeChange(opt.id)}
+                    className={`flex min-h-[54px] flex-col items-start justify-center rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500 ${
+                      active
+                        ? 'border-slate-950 bg-slate-950 text-white dark:border-amber-400 dark:bg-amber-500 dark:text-slate-950'
+                        : 'border-slate-200 bg-slate-50 text-slate-800 hover:border-slate-300 hover:bg-slate-100 dark:border-slate-700/80 dark:bg-[#1B212C] dark:text-slate-200 dark:hover:border-slate-600 dark:hover:bg-[#222936]'
+                    }`}
+                  >
+                    <span className="text-xs font-bold leading-tight whitespace-nowrap truncate max-w-full">
+                      {opt.label}
+                    </span>
+                    <span
+                      className={`mt-0.5 text-[11px] leading-tight whitespace-nowrap truncate max-w-full ${
+                        active
+                          ? 'text-amber-300 dark:text-slate-900 font-semibold'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      {opt.subtitle}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          <hr className="border-slate-200 dark:border-slate-800" />
+
+          {/* 3. My Rig / Activity Profile */}
           <section aria-labelledby="settings-rig-heading" className="space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3

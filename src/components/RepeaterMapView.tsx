@@ -271,6 +271,7 @@ export const RepeaterMapView: React.FC<RepeaterMapViewProps> = ({
 
     if (userMarkerRef.current) {
       userMarkerRef.current.setLatLng([userCoords.latitude, userCoords.longitude]);
+      userMarkerRef.current.setTooltipContent(`Your Position (${userCoords.label})`);
     } else {
       userMarkerRef.current = L.marker([userCoords.latitude, userCoords.longitude], {
         icon: userIcon,

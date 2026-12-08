@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Compass, List, Map as MapIcon, RotateCcw } from 'lucide-react';
 import { CsvImportModal } from './components/CsvImportModal';
 import { EditSiteGpsModal, type SiteGpsUpdate } from './components/EditSiteGpsModal';
@@ -101,6 +101,12 @@ export default function App() {
   const [elevationSourceLabel, setElevationSourceLabel] = useState<'Preset' | 'Live GPS' | 'Manual'>('Preset');
   const [gpsLoading, setGpsLoading] = useState(false);
   const [gpsError, setGpsError] = useState<string | null>(null);
+  const [isGpsTracking, setIsGpsTracking] = useState(false);
+  const [lastGpsUpdatedAt, setLastGpsUpdatedAt] = useState<number | null>(null);
+  const [gpsRestartToken, setGpsRestartToken] = useState(0);
+
+  const watchIdRef = useRef<number | null>(null);
+  const lastAppliedGpsRef = useRef<{ lat: number; lon: number; timestamp: number } | null>(null);
 
   // "What Am I Hearing?" Filter state
   const [selectedChannelKey, setSelectedChannelKey] = useState<string>('all');
@@ -144,70 +150,153 @@ export default function App() {
     });
   }, [channelLabelMode, themeMode, rigActivityMode, locationPresetId, showClosed]);
 
+  const clearGpsWatcher = useCallback(() => {
+    if (watchIdRef.current !== null && 'geolocation' in navigator) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+    }
+    setIsGpsTracking(false);
+  }, []);
+
   const requestLiveGps = useCallback(() => {
     if (!('geolocation' in navigator)) {
       setGpsError('Geolocation is not supported in this browser. Using simulated preset.');
       return;
     }
 
-    setGpsLoading(true);
+    // Reset last applied fix so an explicit GPS button tap applies the next reading immediately
+    lastAppliedGpsRef.current = null;
     setGpsError(null);
     setLocationPresetId('live-gps');
-
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const rawAltitude = pos.coords.altitude;
-        const hasValidAltitude =
-          rawAltitude !== null &&
-          typeof rawAltitude === 'number' &&
-          !Number.isNaN(rawAltitude) &&
-          Number.isFinite(rawAltitude);
-
-        const gpsAltFt = hasValidAltitude ? Math.round(rawAltitude * 3.28084) : null;
-
-        setUserCoords((prev) => ({
-          latitude: pos.coords.latitude,
-          longitude: pos.coords.longitude,
-          altitudeFt: gpsAltFt !== null ? gpsAltFt : prev.altitudeFt,
-          accuracyMeters: pos.coords.accuracy,
-          source: 'gps',
-          label: 'Live Satellite GPS',
-          updatedAt: Date.now(),
-        }));
-
-        if (gpsAltFt !== null) {
-          setUserElevationFt(gpsAltFt);
-          setElevationSourceLabel('Live GPS');
-        }
-
-        setGpsLoading(false);
-        setGpsError(null);
-      },
-      (err) => {
-        setGpsLoading(false);
-        const reason =
-          err.code === err.PERMISSION_DENIED
-            ? 'GPS permission denied — select an I-15 corridor preset to test.'
-            : 'Unable to acquire GPS fix indoors — select an I-15 preset or retry outdoors.';
-        setGpsError(reason);
-      },
-      {
-        enableHighAccuracy: true,
-        timeout: 10000,
-        maximumAge: 15000,
-      }
-    );
+    setGpsRestartToken((prev) => prev + 1);
   }, []);
 
+  // Continuous, battery-friendly watchPosition when Live GPS mode is active
   useEffect(() => {
-    if (initialPrefs.locationPresetId === 'live-gps') {
-      requestLiveGps();
+    if (locationPresetId !== 'live-gps') {
+      clearGpsWatcher();
+      lastAppliedGpsRef.current = null;
+      setLastGpsUpdatedAt(null);
+      setGpsLoading(false);
+      return;
     }
-  }, [initialPrefs.locationPresetId, requestLiveGps]);
+
+    if (!('geolocation' in navigator)) {
+      setGpsError('Geolocation is not supported in this browser. Using simulated preset.');
+      setGpsLoading(false);
+      setIsGpsTracking(false);
+      return;
+    }
+
+    const MIN_DISTANCE_FEET = 500;
+    const MIN_INTERVAL_MS = 120_000; // 2 minutes
+
+    setGpsLoading(lastAppliedGpsRef.current === null);
+    setGpsError(null);
+    setIsGpsTracking(true);
+
+    const handlePosition = (pos: GeolocationPosition) => {
+      const now = Date.now();
+      const nextLat = pos.coords.latitude;
+      const nextLon = pos.coords.longitude;
+      const last = lastAppliedGpsRef.current;
+
+      if (last !== null) {
+        const movedMiles = calculateDistanceMiles(last.lat, last.lon, nextLat, nextLon);
+        const movedFeet = movedMiles * 5280;
+        const elapsedMs = now - last.timestamp;
+
+        // Battery-friendly throttle: only recalculate UI if moved > 500 ft OR >= 2 min elapsed
+        if (movedFeet <= MIN_DISTANCE_FEET && elapsedMs < MIN_INTERVAL_MS) {
+          return;
+        }
+      }
+
+      lastAppliedGpsRef.current = {
+        lat: nextLat,
+        lon: nextLon,
+        timestamp: now,
+      };
+
+      const rawAltitude = pos.coords.altitude;
+      const hasValidAltitude =
+        rawAltitude !== null &&
+        typeof rawAltitude === 'number' &&
+        !Number.isNaN(rawAltitude) &&
+        Number.isFinite(rawAltitude);
+
+      const gpsAltFt = hasValidAltitude ? Math.round(rawAltitude * 3.28084) : null;
+
+      setUserCoords((prev) => ({
+        latitude: nextLat,
+        longitude: nextLon,
+        altitudeFt: gpsAltFt !== null ? gpsAltFt : prev.altitudeFt,
+        accuracyMeters: pos.coords.accuracy,
+        source: 'gps',
+        label: 'Live Satellite GPS',
+        updatedAt: now,
+      }));
+
+      if (gpsAltFt !== null) {
+        setUserElevationFt(gpsAltFt);
+        setElevationSourceLabel('Live GPS');
+      }
+
+      setLastGpsUpdatedAt(now);
+      setGpsLoading(false);
+      setGpsError(null);
+    };
+
+    const handleError = (err: GeolocationPositionError) => {
+      setGpsLoading(false);
+      if (err.code === err.PERMISSION_DENIED) {
+        clearGpsWatcher();
+        setGpsError('GPS permission denied — select an I-15 corridor preset to test.');
+        return;
+      }
+
+      if (lastAppliedGpsRef.current === null) {
+        setGpsError(
+          'Unable to acquire GPS fix indoors — select an I-15 preset or retry outdoors.'
+        );
+      }
+    };
+
+    const id = navigator.geolocation.watchPosition(handlePosition, handleError, {
+      enableHighAccuracy: true,
+      maximumAge: 15000,
+      timeout: 15000,
+    });
+    watchIdRef.current = id;
+
+    const handlePageHide = () => {
+      if (watchIdRef.current !== null) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+        watchIdRef.current = null;
+      }
+    };
+
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('beforeunload', handlePageHide);
+
+    return () => {
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('beforeunload', handlePageHide);
+      if (watchIdRef.current !== null) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+        watchIdRef.current = null;
+      }
+      setIsGpsTracking(false);
+    };
+  }, [locationPresetId, gpsRestartToken, clearGpsWatcher]);
 
   const handleSelectLocationPreset = (presetId: string) => {
+    clearGpsWatcher();
+    lastAppliedGpsRef.current = null;
+    setLastGpsUpdatedAt(null);
     setLocationPresetId(presetId);
     setGpsError(null);
+    setGpsLoading(false);
     const coords = presetToCoordinates(presetId);
     setUserCoords(coords);
     if (coords.altitudeFt !== null) {
@@ -503,15 +592,15 @@ export default function App() {
 
       <OfflineBanner />
 
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-5 sm:px-6 sm:py-6 space-y-5">
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-3.5 sm:px-6 sm:py-4 space-y-3">
         {/* Corridor Context + Clean [ List View ] / [ Map View ] Switcher */}
-        <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="min-w-0">
-            <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 dark:text-slate-50">
+            <h1 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-slate-950 dark:text-slate-50">
               I-15 Corridor GMRS Repeaters
             </h1>
-            <p className="mt-0.5 text-sm text-slate-600 dark:text-slate-400">
-              Southern Nevada · Northern Arizona · Utah · Near{' '}
+            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
+              Southern NV · Northern AZ · Utah · Near{' '}
               <span className="font-semibold text-slate-900 dark:text-amber-400">
                 {userCoords.label}
               </span>
@@ -523,14 +612,14 @@ export default function App() {
           <div
             role="tablist"
             aria-label="Repeater display view"
-            className="inline-flex items-center rounded-xl border border-slate-300 bg-white p-1 dark:border-slate-700 dark:bg-[#14181F] shrink-0"
+            className="inline-flex items-center rounded-xl border border-slate-300 bg-white p-0.5 dark:border-slate-700 dark:bg-[#14181F] shrink-0"
           >
             <button
               type="button"
               role="tab"
               aria-selected={activeView === 'list'}
               onClick={() => setActiveView('list')}
-              className={`inline-flex min-h-[42px] items-center gap-2 rounded-lg px-4 py-2 text-sm font-bold transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-500 ${
+              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs sm:text-sm font-bold transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-500 ${
                 activeView === 'list'
                   ? 'bg-slate-950 text-white dark:bg-amber-500 dark:text-slate-950'
                   : 'text-slate-700 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white'
@@ -545,7 +634,7 @@ export default function App() {
               role="tab"
               aria-selected={activeView === 'map'}
               onClick={() => setActiveView('map')}
-              className={`inline-flex min-h-[42px] items-center gap-2 rounded-lg px-4 py-2 text-sm font-bold transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-500 ${
+              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs sm:text-sm font-bold transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-500 ${
                 activeView === 'map'
                   ? 'bg-slate-950 text-white dark:bg-amber-500 dark:text-slate-950'
                   : 'text-slate-700 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white'
@@ -557,10 +646,8 @@ export default function App() {
           </div>
         </div>
 
-        {/* Universal Radio Channel Labeling, GPS Position & My Elevation (ft) */}
+        {/* Compact Single-Row GPS Position & Elevation Status Bar */}
         <RadioProfileBar
-          channelLabelMode={channelLabelMode}
-          onChannelLabelModeChange={setChannelLabelMode}
           locationPresetId={locationPresetId}
           userCoords={userCoords}
           userElevationFt={userElevationFt}
@@ -571,6 +658,8 @@ export default function App() {
           }}
           gpsLoading={gpsLoading}
           gpsError={gpsError}
+          isGpsTracking={isGpsTracking}
+          lastGpsUpdatedAt={lastGpsUpdatedAt}
           onSelectLocationPreset={handleSelectLocationPreset}
           onRequestLiveGps={requestLiveGps}
         />
@@ -697,6 +786,8 @@ export default function App() {
         themeMode={themeMode}
         resolvedTheme={resolvedTheme}
         onThemeModeChange={setThemeMode}
+        channelLabelMode={channelLabelMode}
+        onChannelLabelModeChange={setChannelLabelMode}
         rigActivityMode={rigActivityMode}
         onRigActivityModeChange={setRigActivityMode}
         repeaters={repeaters}
