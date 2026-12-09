@@ -1,7 +1,23 @@
 import React, { useEffect, useState } from 'react';
-import { Crosshair, Map as MapIcon, MapPin, Radio, Save, Send, Volume2, X } from 'lucide-react';
+import {
+  Crosshair,
+  Loader2,
+  Map as MapIcon,
+  MapPin,
+  Radio,
+  Save,
+  Send,
+  Volume2,
+  X,
+} from 'lucide-react';
 import type { SubmissionDraftPrefill } from '../types/community';
 import type { Repeater, UserCoordinates } from '../types/repeater';
+import { fetchElevationFt } from '../utils/elevation';
+import {
+  parseCoordinatePair,
+  parseLatitudeInput,
+  parseLongitudeInput,
+} from '../utils/geo';
 import { formatToneDisplay } from '../utils/radioTranslator';
 import { MapPinPickerModal } from './MapPinPickerModal';
 
@@ -24,42 +40,6 @@ interface EditSiteGpsModalProps {
   onOpenCommunitySubmit?: (draft: SubmissionDraftPrefill) => void;
 }
 
-/**
- * Parses decimal coordinate pairs pasted into a single box:
- * e.g. "37.1358, -113.8442", "37.1358 -113.8442", or "37.1358°N, 113.8442°W"
- */
-function parseCoordinatePair(input: string): { lat: number; lon: number } | null {
-  const trimmed = input.trim();
-  if (!trimmed) return null;
-
-  // Match signed or cardinal-suffixed decimal pairs
-  const match = trimmed.match(
-    /(-?\d{1,2}(?:\.\d+)?)\s*°?\s*([NS])?\s*[,\s;]+\s*(-?\d{1,3}(?:\.\d+)?)\s*°?\s*([EW])?/i
-  );
-  if (!match) return null;
-
-  let lat = Number.parseFloat(match[1]);
-  let lon = Number.parseFloat(match[3]);
-  const latHem = match[2]?.toUpperCase();
-  const lonHem = match[4]?.toUpperCase();
-
-  if (latHem === 'S') lat = -Math.abs(lat);
-  if (latHem === 'N') lat = Math.abs(lat);
-  if (lonHem === 'W') lon = -Math.abs(lon);
-  if (lonHem === 'E') lon = Math.abs(lon);
-
-  if (
-    Number.isNaN(lat) ||
-    Number.isNaN(lon) ||
-    Math.abs(lat) > 90 ||
-    Math.abs(lon) > 180
-  ) {
-    return null;
-  }
-
-  return { lat, lon };
-}
-
 export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
   site,
   userCoords,
@@ -77,6 +57,7 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
   const [notes, setNotes] = useState('');
   const [isRxOnly, setIsRxOnly] = useState(false);
   const [locating, setLocating] = useState(false);
+  const [fetchingElevation, setFetchingElevation] = useState(false);
   const [isMapPickerOpen, setIsMapPickerOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [gpsStatus, setGpsStatus] = useState<string | null>(null);
@@ -101,6 +82,7 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
     setError(null);
     setGpsStatus(null);
     setLocating(false);
+    setFetchingElevation(false);
     setIsMapPickerOpen(false);
   }, [site]);
 
@@ -129,7 +111,7 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
     setGpsStatus(null);
 
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
+      async (pos) => {
         const lat = pos.coords.latitude;
         const lon = pos.coords.longitude;
         setLatStr(lat.toFixed(5));
@@ -144,10 +126,25 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
           setGpsStatus(
             `Filled live GPS & altitude (${feet.toLocaleString()} ft, ±${Math.round(pos.coords.accuracy)} m).`
           );
+          setLocating(false);
         } else {
-          setGpsStatus(`Filled live GPS coordinates (±${Math.round(pos.coords.accuracy)} m).`);
+          setGpsStatus(`Filled live GPS (±${Math.round(pos.coords.accuracy)} m) — looking up elevation...`);
+          setLocating(false);
+          setFetchingElevation(true);
+          try {
+            const elevRes = await fetchElevationFt(lat, lon);
+            if (elevRes) {
+              setElevStr(String(elevRes.elevationFt));
+              setGpsStatus(
+                `Filled live GPS & terrain elevation (${elevRes.elevationFt.toLocaleString()} ft via ${elevRes.source}).`
+              );
+            } else {
+              setGpsStatus(`Filled live GPS coordinates (±${Math.round(pos.coords.accuracy)} m).`);
+            }
+          } finally {
+            setFetchingElevation(false);
+          }
         }
-        setLocating(false);
       },
       (err) => {
         setLocating(false);
@@ -165,6 +162,30 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
     );
   };
 
+  const handleLookupElevationForCoords = async () => {
+    const lat = parseLatitudeInput(latStr);
+    const lon = parseLongitudeInput(lonStr);
+    if (lat === null || lon === null) {
+      setError('Enter valid Latitude & Longitude first to auto-lookup elevation.');
+      return;
+    }
+    setFetchingElevation(true);
+    setError(null);
+    try {
+      const elevRes = await fetchElevationFt(lat, lon);
+      if (elevRes) {
+        setElevStr(String(elevRes.elevationFt));
+        setGpsStatus(
+          `Elevation filled: ${elevRes.elevationFt.toLocaleString()} ft (${elevRes.source}).`
+        );
+      } else {
+        setError('Elevation lookup unavailable offline. Enter elevation manually or leave blank.');
+      }
+    } finally {
+      setFetchingElevation(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -176,15 +197,10 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
     let longitude: number | null = null;
 
     if (latClean || lonClean) {
-      const latNum = Number.parseFloat(latClean);
-      const lonNum = Number.parseFloat(lonClean);
-      if (
-        Number.isNaN(latNum) ||
-        Number.isNaN(lonNum) ||
-        Math.abs(latNum) > 90 ||
-        Math.abs(lonNum) > 180
-      ) {
-        setError('Enter valid decimal coordinates (Latitude -90 to 90, Longitude -180 to 180).');
+      const latNum = parseLatitudeInput(latClean);
+      const lonNum = parseLongitudeInput(lonClean);
+      if (latNum === null || lonNum === null) {
+        setError('Enter valid coordinates (e.g. Latitude 35.5750, Longitude -114.2900 or 114.2900°W).');
         return;
       }
       latitude = Number(latNum.toFixed(5));
@@ -400,7 +416,6 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
               <input
                 id="gps-lat-input"
                 type="text"
-                inputMode="decimal"
                 value={latStr}
                 onChange={(e) => {
                   setLatStr(e.target.value);
@@ -416,12 +431,11 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
                 htmlFor="gps-lon-input"
                 className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300"
               >
-                Longitude
+                Longitude <span className="font-normal text-slate-400">(- for West)</span>
               </label>
               <input
                 id="gps-lon-input"
                 type="text"
-                inputMode="decimal"
                 value={lonStr}
                 onChange={(e) => {
                   setLonStr(e.target.value);
@@ -433,15 +447,65 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
             </div>
           </div>
 
+          {(() => {
+            const parsedLon = parseLongitudeInput(lonStr);
+            if (
+              parsedLon !== null &&
+              parsedLon > 50 &&
+              (!userCoords || userCoords.longitude < 0)
+            ) {
+              const fixedLon = -Math.abs(parsedLon);
+              return (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950 dark:border-amber-500/40 dark:bg-amber-950/35 dark:text-amber-200">
+                  <span>
+                    <strong>{parsedLon.toFixed(4)}°E</strong> is in the Eastern Hemisphere (Asia).
+                    US longitudes are negative (<strong>°W</strong>).
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextLon = fixedLon.toFixed(5);
+                      setLonStr(nextLon);
+                      const parsedLat = parseLatitudeInput(latStr);
+                      if (parsedLat !== null) {
+                        setQuickPaste(`${parsedLat.toFixed(5)}, ${nextLon}`);
+                      }
+                    }}
+                    className="rounded-lg bg-amber-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-amber-700 cursor-pointer whitespace-nowrap"
+                  >
+                    Fix to {fixedLon.toFixed(4)} (°W)
+                  </button>
+                </div>
+              );
+            }
+            return null;
+          })()}
+
           {/* Optional Elevation & Callsign */}
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label
-                htmlFor="gps-elev-input"
-                className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300"
-              >
-                Elevation (ft) <span className="font-normal text-slate-400">optional</span>
-              </label>
+              <div className="mb-1.5 flex items-center justify-between gap-1">
+                <label
+                  htmlFor="gps-elev-input"
+                  className="text-xs font-semibold text-slate-700 dark:text-slate-300"
+                >
+                  Elevation (ft)
+                </label>
+                {latStr.trim() && lonStr.trim() && (
+                  <button
+                    type="button"
+                    onClick={handleLookupElevationForCoords}
+                    disabled={fetchingElevation}
+                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-bold text-sky-700 hover:bg-sky-50 disabled:opacity-50 dark:text-sky-400 dark:hover:bg-sky-950/50 cursor-pointer"
+                    title="Auto-lookup ground elevation for the entered coordinates"
+                  >
+                    {fetchingElevation ? (
+                      <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                    ) : null}
+                    <span>{fetchingElevation ? 'Looking up...' : 'Auto-fill'}</span>
+                  </button>
+                )}
+              </div>
               <input
                 id="gps-elev-input"
                 type="text"
@@ -554,8 +618,8 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
             <button
               type="button"
               onClick={() => {
-                const parsedLat = Number.parseFloat(latStr.trim());
-                const parsedLon = Number.parseFloat(lonStr.trim());
+                const parsedLat = parseLatitudeInput(latStr);
+                const parsedLon = parseLongitudeInput(lonStr);
                 const parsedElev = Number.parseInt(elevStr.trim().replace(/,/g, ''), 10);
                 const parsedRange = rangeEnabled
                   ? Number.parseFloat(rangeStr.trim().replace(/[~a-z\s,]/gi, ''))
@@ -572,8 +636,8 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
                   txToneType: site.txToneType,
                   rxTone: site.rxTone,
                   rxToneType: site.rxToneType,
-                  latitude: !Number.isNaN(parsedLat) ? parsedLat : site.latitude,
-                  longitude: !Number.isNaN(parsedLon) ? parsedLon : site.longitude,
+                  latitude: parsedLat !== null ? parsedLat : site.latitude,
+                  longitude: parsedLon !== null ? parsedLon : site.longitude,
                   elevationFt: !Number.isNaN(parsedElev) ? parsedElev : site.elevationFt,
                   estimatedRangeMiles:
                     !Number.isNaN(parsedRange) && parsedRange > 0
@@ -616,14 +680,9 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
         isOpen={isMapPickerOpen}
         siteLabel={site.siteName}
         initialCoords={(() => {
-          const lat = Number.parseFloat(latStr.trim());
-          const lon = Number.parseFloat(lonStr.trim());
-          if (
-            !Number.isNaN(lat) &&
-            !Number.isNaN(lon) &&
-            Math.abs(lat) <= 90 &&
-            Math.abs(lon) <= 180
-          ) {
+          const lat = parseLatitudeInput(latStr);
+          const lon = parseLongitudeInput(lonStr);
+          if (lat !== null && lon !== null) {
             return { latitude: lat, longitude: lon };
           }
           return null;
@@ -634,13 +693,18 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
           const r = Number.parseFloat(rangeStr.trim().replace(/[~a-z\s,]/gi, ''));
           return !Number.isNaN(r) && r > 0 ? r : null;
         })()}
-        onConfirm={({ latitude, longitude }) => {
+        onConfirm={({ latitude, longitude, elevationFt }) => {
           setLatStr(latitude.toFixed(5));
           setLonStr(longitude.toFixed(5));
           setQuickPaste(`${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
+          if (elevationFt !== null) {
+            setElevStr(String(elevationFt));
+          }
           setError(null);
           setGpsStatus(
-            `Pinned on map (${latitude.toFixed(5)}, ${longitude.toFixed(5)}). Save to apply.`
+            elevationFt !== null
+              ? `Pinned on map (${latitude.toFixed(5)}, ${longitude.toFixed(5)} · ${elevationFt.toLocaleString()} ft). Save to apply.`
+              : `Pinned on map (${latitude.toFixed(5)}, ${longitude.toFixed(5)}). Save to apply.`
           );
         }}
         onClose={() => setIsMapPickerOpen(false)}

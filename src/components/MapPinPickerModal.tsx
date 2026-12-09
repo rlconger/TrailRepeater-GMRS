@@ -7,15 +7,19 @@ import {
   Layers,
   Loader2,
   MapPin,
+  Mountain,
   Search,
   X,
 } from 'lucide-react';
 import type { UserCoordinates } from '../types/repeater';
+import { fetchElevationFt } from '../utils/elevation';
 import {
   calculateBearingDegrees,
   calculateDistanceMiles,
   degreesToCardinal,
+  formatCoordinates,
   formatDistance,
+  normalizeLongitude,
 } from '../utils/geo';
 
 const TILE_CACHE_NAME = 'map-tiles';
@@ -113,7 +117,11 @@ export interface MapPinPickerModalProps {
   initialCoords?: { latitude: number; longitude: number } | null;
   userCoords?: UserCoordinates | null;
   estimatedRangeMiles?: number | null;
-  onConfirm: (coords: { latitude: number; longitude: number }) => void;
+  onConfirm: (coords: {
+    latitude: number;
+    longitude: number;
+    elevationFt: number | null;
+  }) => void;
   onClose: () => void;
 }
 
@@ -140,23 +148,97 @@ export const MapPinPickerModal: React.FC<MapPinPickerModalProps> = ({
     latitude: number;
     longitude: number;
   } | null>(null);
+  const [pinElevationFt, setPinElevationFt] = useState<number | null>(null);
+  const [elevationSource, setElevationSource] = useState<'USGS' | 'Open-Meteo' | null>(null);
+  const [loadingElevation, setLoadingElevation] = useState(false);
+  const [elevationUnavailable, setElevationUnavailable] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searching, setSearching] = useState(false);
   const [searchMessage, setSearchMessage] = useState<string | null>(null);
+  const elevationPromiseRef = useRef<Promise<number | null> | null>(null);
+  const wasOpenRef = useRef(false);
 
-  // Sync initial selection when modal opens
+  // Sync initial selection ONLY on the closed -> open transition so parent re-renders
+  // (e.g. live GPS updates in App.tsx) never overwrite a newly placed pin.
   useEffect(() => {
-    if (!isOpen) return;
-    setSelectedCoords(initialCoords ?? null);
+    if (!isOpen) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
+
+    const normalizedInitial = initialCoords
+      ? {
+          latitude: Number(Math.max(-90, Math.min(90, initialCoords.latitude)).toFixed(5)),
+          longitude: Number(normalizeLongitude(initialCoords.longitude).toFixed(5)),
+        }
+      : null;
+
+    setSelectedCoords(normalizedInitial);
+    setPinElevationFt(null);
+    setElevationSource(null);
+    setLoadingElevation(false);
+    setElevationUnavailable(false);
+    setConfirming(false);
     setSearchQuery('');
     setSearchMessage(null);
     setSearching(false);
   }, [isOpen, initialCoords]);
 
-  // Helper to create/move the draggable repeater pin
+  // Automatically fetch ground elevation whenever the pin is placed or moved
+  useEffect(() => {
+    if (!isOpen || !selectedCoords) {
+      setPinElevationFt(null);
+      setElevationSource(null);
+      setLoadingElevation(false);
+      setElevationUnavailable(false);
+      elevationPromiseRef.current = null;
+      return;
+    }
+
+    const controller = new AbortController();
+    setPinElevationFt(null);
+    setElevationSource(null);
+    setElevationUnavailable(false);
+    setLoadingElevation(true);
+
+    const lookupPromise = fetchElevationFt(
+      selectedCoords.latitude,
+      selectedCoords.longitude,
+      controller.signal
+    )
+      .then((result) => {
+        if (controller.signal.aborted) return null;
+        if (result) {
+          setPinElevationFt(result.elevationFt);
+          setElevationSource(result.source);
+          setElevationUnavailable(false);
+          return result.elevationFt;
+        }
+        setElevationUnavailable(true);
+        return null;
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setLoadingElevation(false);
+        }
+      });
+
+    elevationPromiseRef.current = lookupPromise;
+
+    return () => {
+      controller.abort();
+    };
+  }, [isOpen, selectedCoords]);
+
+  // Helper to create/move the draggable repeater pin (always wrapped to [-180, 180])
   const placeOrMovePin = (lat: number, lon: number) => {
-    const roundedLat = Number(lat.toFixed(5));
-    const roundedLon = Number(lon.toFixed(5));
+    const clampedLat = Math.max(-90, Math.min(90, lat));
+    const wrappedLon = normalizeLongitude(lon);
+    const roundedLat = Number(clampedLat.toFixed(5));
+    const roundedLon = Number(wrappedLon.toFixed(5));
     setSelectedCoords({ latitude: roundedLat, longitude: roundedLon });
   };
 
@@ -164,13 +246,19 @@ export const MapPinPickerModal: React.FC<MapPinPickerModalProps> = ({
   useEffect(() => {
     if (!isOpen || !mapContainerRef.current) return;
 
-    const startCenter = initialCoords ?? userCoords ?? DEFAULT_CENTER;
+    const startCenter = initialCoords
+      ? {
+          latitude: Math.max(-90, Math.min(90, initialCoords.latitude)),
+          longitude: normalizeLongitude(initialCoords.longitude),
+        }
+      : userCoords ?? DEFAULT_CENTER;
     const startZoom = initialCoords ? 12 : userCoords ? 10 : 8;
 
     const map = L.map(mapContainerRef.current, {
       center: [startCenter.latitude, startCenter.longitude],
       zoom: startZoom,
       zoomControl: true,
+      worldCopyJump: true,
     });
     mapRef.current = map;
 
@@ -277,7 +365,7 @@ export const MapPinPickerModal: React.FC<MapPinPickerModalProps> = ({
       }).addTo(map);
 
       marker.on('dragend', () => {
-        const pos = marker.getLatLng();
+        const pos = marker.getLatLng().wrap();
         placeOrMovePin(pos.lat, pos.lng);
       });
 
@@ -513,6 +601,33 @@ export const MapPinPickerModal: React.FC<MapPinPickerModalProps> = ({
           </div>
         )}
 
+        {selectedCoords &&
+          userCoords &&
+          userCoords.longitude < 0 &&
+          selectedCoords.longitude > 50 &&
+          distanceFromUser !== null &&
+          distanceFromUser > 2000 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-red-200 bg-red-50 px-4 py-2 text-xs text-red-900 dark:border-red-500/35 dark:bg-red-950/45 dark:text-red-200">
+              <span>
+                Pin is in the <strong>Eastern Hemisphere ({selectedCoords.longitude.toFixed(4)}°E)</strong> —{' '}
+                {formatDistance(distanceFromUser)} away. Missing a minus sign?
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  const flippedLon = -Math.abs(selectedCoords.longitude);
+                  placeOrMovePin(selectedCoords.latitude, flippedLon);
+                  mapRef.current?.flyTo([selectedCoords.latitude, flippedLon], 11, {
+                    duration: 0.6,
+                  });
+                }}
+                className="rounded-lg bg-red-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-red-700 cursor-pointer whitespace-nowrap"
+              >
+                Flip to {Math.abs(selectedCoords.longitude).toFixed(4)}°W
+              </button>
+            </div>
+          )}
+
         {/* Interactive Leaflet Map Canvas */}
         <div className="relative flex-1 min-h-[280px] bg-slate-200 dark:bg-slate-900">
           <div ref={mapContainerRef} className="h-full w-full z-0" />
@@ -529,10 +644,33 @@ export const MapPinPickerModal: React.FC<MapPinPickerModalProps> = ({
           <div className="min-w-0">
             {selectedCoords ? (
               <>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <span className="font-mono text-xs sm:text-sm font-bold tabular-nums text-slate-950 dark:text-slate-50">
                     {selectedCoords.latitude.toFixed(5)}, {selectedCoords.longitude.toFixed(5)}
                   </span>
+                  <span className="font-mono text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    ({formatCoordinates(selectedCoords.latitude, selectedCoords.longitude)})
+                  </span>
+
+                  {loadingElevation ? (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+                      <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                      <span>Elev...</span>
+                    </span>
+                  ) : pinElevationFt !== null ? (
+                    <span
+                      className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-1.5 py-0.5 font-mono text-[11px] font-bold text-emerald-800 dark:bg-emerald-950/45 dark:text-emerald-300"
+                      title={`Terrain elevation from ${elevationSource ?? 'DEM'}`}
+                    >
+                      <Mountain className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      <span>{pinElevationFt.toLocaleString()} ft</span>
+                    </span>
+                  ) : elevationUnavailable ? (
+                    <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                      Elev unavailable
+                    </span>
+                  ) : null}
+
                   {distanceFromUser !== null && bearingFromUser && (
                     <span className="rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
                       {formatDistance(distanceFromUser)} {bearingFromUser}
@@ -540,7 +678,7 @@ export const MapPinPickerModal: React.FC<MapPinPickerModalProps> = ({
                   )}
                 </div>
                 <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                  Drag the pin or tap elsewhere to adjust before confirming.
+                  Drag the pin or tap elsewhere to adjust lat, lon &amp; elevation.
                 </p>
               </>
             ) : (
@@ -560,16 +698,36 @@ export const MapPinPickerModal: React.FC<MapPinPickerModalProps> = ({
             </button>
             <button
               type="button"
-              disabled={!selectedCoords}
-              onClick={() => {
-                if (!selectedCoords) return;
-                onConfirm(selectedCoords);
+              disabled={!selectedCoords || confirming}
+              onClick={async () => {
+                if (!selectedCoords || confirming) return;
+                let resolvedElev = pinElevationFt;
+                if (resolvedElev === null && loadingElevation && elevationPromiseRef.current) {
+                  setConfirming(true);
+                  try {
+                    resolvedElev = await Promise.race([
+                      elevationPromiseRef.current,
+                      new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 1500)),
+                    ]);
+                  } finally {
+                    setConfirming(false);
+                  }
+                }
+                onConfirm({
+                  latitude: selectedCoords.latitude,
+                  longitude: selectedCoords.longitude,
+                  elevationFt: resolvedElev,
+                });
                 onClose();
               }}
               className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2 text-xs sm:text-sm font-bold text-slate-950 shadow-xs hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
             >
-              <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>Use This Pin</span>
+              {confirming ? (
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+              ) : (
+                <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
+              )}
+              <span>{confirming ? 'Getting Elev...' : 'Use This Pin'}</span>
             </button>
           </div>
         </div>

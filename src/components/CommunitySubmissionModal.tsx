@@ -39,7 +39,12 @@ import {
   formatSubmissionPayload,
   getOrCreateContributorDeviceId,
 } from '../utils/communityService';
-import { formatDistance } from '../utils/geo';
+import { fetchElevationFt } from '../utils/elevation';
+import {
+  formatDistance,
+  parseLatitudeInput,
+  parseLongitudeInput,
+} from '../utils/geo';
 import {
   formatToneDisplay,
   getPrivacyCode,
@@ -202,6 +207,7 @@ export const CommunitySubmissionModal: React.FC<CommunitySubmissionModalProps> =
 
   // UI & Async State
   const [locating, setLocating] = useState(false);
+  const [fetchingElevation, setFetchingElevation] = useState(false);
   const [isMapPickerOpen, setIsMapPickerOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [savingPrivate, setSavingPrivate] = useState(false);
@@ -286,6 +292,7 @@ export const CommunitySubmissionModal: React.FC<CommunitySubmissionModalProps> =
     setSavingPrivate(false);
     setCopiedPayload(false);
     setLocating(false);
+    setFetchingElevation(false);
     setIsMapPickerOpen(false);
     setDuplicateMatch(null);
     setPendingDraftSubmission(null);
@@ -320,9 +327,11 @@ export const CommunitySubmissionModal: React.FC<CommunitySubmissionModalProps> =
     setLocating(true);
     setError(null);
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setLatStr(pos.coords.latitude.toFixed(5));
-        setLonStr(pos.coords.longitude.toFixed(5));
+      async (pos) => {
+        const lat = pos.coords.latitude;
+        const lon = pos.coords.longitude;
+        setLatStr(lat.toFixed(5));
+        setLonStr(lon.toFixed(5));
         if (
           pos.coords.altitude !== null &&
           typeof pos.coords.altitude === 'number' &&
@@ -331,8 +340,19 @@ export const CommunitySubmissionModal: React.FC<CommunitySubmissionModalProps> =
         ) {
           const ft = Math.round(pos.coords.altitude * 3.28084);
           if (ft > 0) setElevStr(String(ft));
+          setLocating(false);
+        } else {
+          setLocating(false);
+          setFetchingElevation(true);
+          try {
+            const elevRes = await fetchElevationFt(lat, lon);
+            if (elevRes) {
+              setElevStr(String(elevRes.elevationFt));
+            }
+          } finally {
+            setFetchingElevation(false);
+          }
         }
-        setLocating(false);
       },
       () => {
         setLocating(false);
@@ -340,6 +360,27 @@ export const CommunitySubmissionModal: React.FC<CommunitySubmissionModalProps> =
       },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 10000 }
     );
+  };
+
+  const handleLookupElevation = async () => {
+    const lat = parseLatitudeInput(latStr);
+    const lon = parseLongitudeInput(lonStr);
+    if (lat === null || lon === null) {
+      setError('Enter valid Latitude & Longitude first to auto-lookup elevation.');
+      return;
+    }
+    setFetchingElevation(true);
+    setError(null);
+    try {
+      const elevRes = await fetchElevationFt(lat, lon);
+      if (elevRes) {
+        setElevStr(String(elevRes.elevationFt));
+      } else {
+        setError('Elevation lookup unavailable offline. Enter elevation manually or leave blank.');
+      }
+    } finally {
+      setFetchingElevation(false);
+    }
   };
 
   const resolveTonePair = (
@@ -403,15 +444,10 @@ export const CommunitySubmissionModal: React.FC<CommunitySubmissionModalProps> =
     let latitude: number | null = null;
     let longitude: number | null = null;
     if (!isMobileSimplex && (latStr.trim() || lonStr.trim())) {
-      const latNum = Number.parseFloat(cleanNum(latStr));
-      const lonNum = Number.parseFloat(cleanNum(lonStr));
-      if (
-        Number.isNaN(latNum) ||
-        Number.isNaN(lonNum) ||
-        Math.abs(latNum) > 90 ||
-        Math.abs(lonNum) > 180
-      ) {
-        setError('Enter valid decimal Latitude (-90..90) and Longitude (-180..180).');
+      const latNum = parseLatitudeInput(latStr);
+      const lonNum = parseLongitudeInput(lonStr);
+      if (latNum === null || lonNum === null) {
+        setError('Enter valid Latitude & Longitude (e.g. 35.5750, -114.2900 or 114.2900°W).');
         return null;
       }
       latitude = Number(latNum.toFixed(5));
@@ -1517,7 +1553,6 @@ export const CommunitySubmissionModal: React.FC<CommunitySubmissionModalProps> =
                       <input
                         id="add-lat-input"
                         type="text"
-                        inputMode="decimal"
                         value={latStr}
                         onChange={(e) => setLatStr(e.target.value)}
                         placeholder="35.9672"
@@ -1529,12 +1564,11 @@ export const CommunitySubmissionModal: React.FC<CommunitySubmissionModalProps> =
                         htmlFor="add-lon-input"
                         className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-400"
                       >
-                        Longitude
+                        Longitude (-)
                       </label>
                       <input
                         id="add-lon-input"
                         type="text"
-                        inputMode="decimal"
                         value={lonStr}
                         onChange={(e) => setLonStr(e.target.value)}
                         placeholder="-115.5019"
@@ -1542,12 +1576,28 @@ export const CommunitySubmissionModal: React.FC<CommunitySubmissionModalProps> =
                       />
                     </div>
                     <div>
-                      <label
-                        htmlFor="add-elev-input"
-                        className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-400"
-                      >
-                        Elev (ft)
-                      </label>
+                      <div className="mb-1 flex items-center justify-between gap-1">
+                        <label
+                          htmlFor="add-elev-input"
+                          className="text-[11px] font-semibold text-slate-600 dark:text-slate-400"
+                        >
+                          Elev (ft)
+                        </label>
+                        {latStr.trim() && lonStr.trim() && (
+                          <button
+                            type="button"
+                            onClick={handleLookupElevation}
+                            disabled={fetchingElevation}
+                            className="inline-flex items-center gap-0.5 rounded px-1 text-[10px] font-bold text-sky-700 hover:bg-sky-50 disabled:opacity-50 dark:text-sky-400 dark:hover:bg-sky-950/50 cursor-pointer"
+                            title="Auto-lookup ground elevation for these coordinates"
+                          >
+                            {fetchingElevation ? (
+                              <Loader2 className="h-2.5 w-2.5 animate-spin" aria-hidden="true" />
+                            ) : null}
+                            <span>{fetchingElevation ? '...' : 'Auto'}</span>
+                          </button>
+                        )}
+                      </div>
                       <input
                         id="add-elev-input"
                         type="text"
@@ -1559,6 +1609,33 @@ export const CommunitySubmissionModal: React.FC<CommunitySubmissionModalProps> =
                       />
                     </div>
                   </div>
+
+                  {(() => {
+                    const parsedLon = parseLongitudeInput(lonStr);
+                    if (
+                      parsedLon !== null &&
+                      parsedLon > 50 &&
+                      (!userCoords || userCoords.longitude < 0)
+                    ) {
+                      const fixedLon = -Math.abs(parsedLon);
+                      return (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-950 dark:border-amber-500/40 dark:bg-amber-950/35 dark:text-amber-200">
+                          <span>
+                            <strong>{parsedLon.toFixed(4)}°E</strong> is in the Eastern Hemisphere.
+                            US longitudes need a minus sign (<strong>°W</strong>).
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setLonStr(fixedLon.toFixed(5))}
+                            className="rounded-md bg-amber-600 px-2 py-0.5 text-[11px] font-bold text-white hover:bg-amber-700 cursor-pointer whitespace-nowrap"
+                          >
+                            Fix to {fixedLon.toFixed(4)} (°W)
+                          </button>
+                        </div>
+                      );
+                    }
+                    return null;
+                  })()}
 
                   {/* Optional Estimated Range (~ mi) */}
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/80 pt-2.5 dark:border-slate-800">
@@ -1708,14 +1785,9 @@ export const CommunitySubmissionModal: React.FC<CommunitySubmissionModalProps> =
         isOpen={isMapPickerOpen}
         siteLabel={repeaterName.trim() || undefined}
         initialCoords={(() => {
-          const lat = Number.parseFloat(latStr.trim());
-          const lon = Number.parseFloat(lonStr.trim());
-          if (
-            !Number.isNaN(lat) &&
-            !Number.isNaN(lon) &&
-            Math.abs(lat) <= 90 &&
-            Math.abs(lon) <= 180
-          ) {
+          const lat = parseLatitudeInput(latStr);
+          const lon = parseLongitudeInput(lonStr);
+          if (lat !== null && lon !== null) {
             return { latitude: lat, longitude: lon };
           }
           return null;
@@ -1726,9 +1798,12 @@ export const CommunitySubmissionModal: React.FC<CommunitySubmissionModalProps> =
           const r = Number.parseFloat(rangeStr.trim().replace(/[~a-z\s,]/gi, ''));
           return !Number.isNaN(r) && r > 0 ? r : null;
         })()}
-        onConfirm={({ latitude, longitude }) => {
+        onConfirm={({ latitude, longitude, elevationFt }) => {
           setLatStr(latitude.toFixed(5));
           setLonStr(longitude.toFixed(5));
+          if (elevationFt !== null) {
+            setElevStr(String(elevationFt));
+          }
           setError(null);
         }}
         onClose={() => setIsMapPickerOpen(false)}

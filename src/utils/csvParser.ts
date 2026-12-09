@@ -1,5 +1,6 @@
 import { lookupCorridorCoordinates } from '../data/corridorSites';
 import type { AccessType, Repeater, ToneType } from '../types/repeater';
+import { parseLatitudeInput, parseLongitudeInput } from './geo';
 import {
   findNoaaWeatherChannel,
   isNoaaWeatherFreq,
@@ -429,15 +430,13 @@ export function parseRepeaterCsv(csvText: string): CsvParseResult {
     }
 
     // 5. Real Coordinates or Corridor Auto-Match (NEVER fake dummy coordinates or 4,500 ft!)
-    const parsedLat = Number.parseFloat(get(idxLat));
-    const parsedLon = Number.parseFloat(get(idxLon));
+    const parsedLat = parseLatitudeInput(get(idxLat));
+    const parsedLon = parseLongitudeInput(get(idxLon));
     const parsedElev = Number.parseInt(get(idxElev).replace(/[^0-9-]/g, ''), 10);
 
     const hasCsvCoords =
-      !Number.isNaN(parsedLat) &&
-      !Number.isNaN(parsedLon) &&
-      Math.abs(parsedLat) <= 90 &&
-      Math.abs(parsedLon) <= 180 &&
+      parsedLat !== null &&
+      parsedLon !== null &&
       !(parsedLat === 0 && parsedLon === 0);
 
     const corridorMatch =
