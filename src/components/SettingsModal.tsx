@@ -14,7 +14,6 @@ import {
   Plus,
   Radio,
   RotateCcw,
-  Send,
   Settings,
   Share2,
   SignalHigh,
@@ -773,10 +772,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <Plus className="h-5 w-5 shrink-0 stroke-[2.5]" aria-hidden="true" />
                 <span className="min-w-0">
                   <span className="block text-sm font-bold">
-                    + Add Single Repeater
+                    + Add a Repeater
                   </span>
                   <span className="block text-xs text-slate-300 dark:text-slate-900/80 truncate">
-                    Log one repeater with GMRS presets, GPS &amp; tone — save privately or share
+                    Share it with the community, or keep it private on this phone
                   </span>
                 </span>
               </span>
@@ -925,19 +924,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             )}
 
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenCommunitySubmit();
-                }}
-                className="flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-slate-900 px-3.5 py-2.5 text-xs sm:text-sm font-bold text-white hover:bg-slate-800 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-500"
-              >
-                <Send className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>Submit New Repeater</span>
-              </button>
-
+            {/* Adding a repeater lives in one place ("+ Add a Repeater" above). */}
+            <div className="grid grid-cols-1 gap-2">
               <button
                 type="button"
                 onClick={() => {

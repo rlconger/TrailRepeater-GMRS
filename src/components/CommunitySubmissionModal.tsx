@@ -639,7 +639,7 @@ export const CommunitySubmissionModal: React.FC<CommunitySubmissionModalProps> =
                 id="community-submit-title"
                 className="text-base font-bold text-slate-950 dark:text-slate-50 truncate"
               >
-                {kind === 'gps-fix' ? 'Submit Repeater / GPS Fix' : 'Add Single Repeater'}
+                {kind === 'gps-fix' ? 'Submit Repeater / GPS Fix' : 'Add a Repeater'}
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                 Save privately or share live with TrailRepeater GMRS · Works offline

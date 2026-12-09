@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Clock, FileUp, ThumbsDown, ThumbsUp, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Clock, Smartphone, ThumbsDown, ThumbsUp, X } from 'lucide-react';
 import type { Repeater } from '../types/repeater';
 import { formatToneDisplay } from '../utils/radioTranslator';
 import {
@@ -34,13 +34,14 @@ export const RepeaterCheckControls: React.FC<RepeaterCheckControlsProps> = ({ si
     return () => window.clearTimeout(timer);
   }, [savedNote]);
 
-  // Channels from the rider's own radio file live only on this phone, so there's
-  // nobody to share a report with. Say so, so a missing button doesn't look broken.
+  // Repeaters kept only on this phone (imported from a radio file, or added with
+  // "Save Locally Only") have nobody to share a report with. Say so, so a missing
+  // button doesn't look broken.
   if (!key && site.source === 'imported' && !site.isMobileChannel && !site.isRxOnly) {
     return (
       <p className="mt-2 inline-flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
-        <FileUp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        From your radio file, only on this phone
+        <Smartphone className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        Only on this phone, not shared with the community
       </p>
     );
   }
