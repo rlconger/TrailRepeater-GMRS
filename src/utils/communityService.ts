@@ -276,16 +276,32 @@ export async function fetchCommunityRepeatersFromSupabase(): Promise<{
   }
 
   try {
-    const { data, error } = await supabase
-      .from('community_repeaters')
-      .select('*')
-      .limit(1000);
+    // Supabase returns at most 1,000 rows per request, so load the table in
+    // pages until a short page comes back. Ordering by created_at + id keeps the
+    // pages stable while new submissions arrive.
+    const PAGE_SIZE = 1000;
+    const MAX_PAGES = 100; // safety stop at 100,000 repeaters
+    const rows: Record<string, unknown>[] = [];
 
-    if (error) {
-      return { repeaters: cached, fromCache: true, error: error.message };
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const from = page * PAGE_SIZE;
+      const { data, error } = await supabase
+        .from('community_repeaters')
+        .select('*')
+        .order('created_at', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, from + PAGE_SIZE - 1);
+
+      if (error) {
+        return { repeaters: cached, fromCache: true, error: error.message };
+      }
+
+      const pageRows = (data ?? []) as Record<string, unknown>[];
+      rows.push(...pageRows);
+      if (pageRows.length < PAGE_SIZE) break;
     }
 
-    const mapped = (data ?? [])
+    const mapped = rows
       .map((row, idx) => mapSupabaseRowToRepeater(row as Record<string, unknown>, idx))
       .filter((r): r is Repeater => r !== null);
 
@@ -344,7 +360,7 @@ function formatSupabaseError(error: {
 }
 
 /**
- * Inserts a community submission directly into `public.community_repeaters` in Supabase,
+ * Sends a community submission to Supabase through the `submit_community_repeater` function,
  * sanitizing all numeric fields and matching the exact table schema.
  */
 export async function insertSubmissionToSupabase(
@@ -397,12 +413,17 @@ export async function insertSubmissionToSupabase(
     is_rx_only: isRxOnly,
   };
 
-  if (submission.status) {
-    payload.status = submission.status;
+  // Only 'pending' (hold for review) is honored by the server; it decides
+  // everything else itself.
+  if (submission.status === 'pending') {
+    payload.status = 'pending';
   }
 
   try {
-    const { error } = await supabase.from('community_repeaters').insert(payload);
+    // Submissions go through a database function that checks the values,
+    // rate-limits each device and sets the status. Direct inserts into the
+    // table are no longer allowed from the app.
+    const { error } = await supabase.rpc('submit_community_repeater', { payload });
 
     if (!error) {
       return { ok: true };
