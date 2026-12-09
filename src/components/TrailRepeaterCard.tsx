@@ -38,6 +38,12 @@ import {
   normalizeToneFilterKey,
 } from '../utils/radioTranslator';
 import { LosBadge } from './LosBadge';
+import { RepeaterCheckControls } from './RepeaterCheckControls';
+import {
+  getRepeaterCheckKey,
+  useHealthStatusLookup,
+  useRepeaterCheck,
+} from '../utils/repeaterChecks';
 
 interface TrailRepeaterCardProps {
   group: ChannelSetupGroup;
@@ -86,6 +92,10 @@ const CompactSiteRow: React.FC<CompactSiteRowProps> = ({
     site.cardinal !== null;
 
   const isMissingFixedGps = !hasCoords && !isMobile && !isNonGmrsRxOnly;
+
+  // Riders' reports: a repeater 3+ riders reported down is dimmed (and sorted last by the card).
+  const checkView = useRepeaterCheck(getRepeaterCheckKey(site));
+  const isLikelyDown = checkView?.health?.status === 'likely_down';
   const isMixedUnknownRow = isMissingFixedGps && !groupAllMissingGps;
 
   return (
@@ -98,7 +108,7 @@ const CompactSiteRow: React.FC<CompactSiteRowProps> = ({
             : 'pt-0.5'
       }
     >
-      <div className={mutedOutOfRange ? 'opacity-80' : ''}>
+      <div className={isLikelyDown ? 'opacity-55' : mutedOutOfRange ? 'opacity-80' : ''}>
         {/* Row 1: Site Name + My Radio CH # badge + TX/RX or RX Only badge */}
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
@@ -229,6 +239,9 @@ const CompactSiteRow: React.FC<CompactSiteRowProps> = ({
           </div>
         )}
       </div>
+
+      {/* Rider reports: "Worked" / "Not working" + last-worked status */}
+      <RepeaterCheckControls site={site} />
 
       {/* Expandable Secondary Details: Notes, Exact GPS, Elevation Math, Horizon Miles & Edit GPS */}
       {detailsOpen && (
@@ -405,6 +418,13 @@ export const TrailRepeaterCard: React.FC<TrailRepeaterCardProps> = ({
   const privacyCode = getPrivacyCode(group.txTone, group.txToneType);
 
   const outOfRangeSites = group.outOfRangeSites ?? [];
+
+  // Sites riders reported as likely down go to the bottom (still shown, dimmed).
+  const statusOf = useHealthStatusLookup();
+  const sortedSites = [...group.sites].sort(
+    (a, b) =>
+      Number(statusOf(a) === 'likely_down') - Number(statusOf(b) === 'likely_down')
+  );
 
   return (
     <article
@@ -697,7 +717,7 @@ export const TrailRepeaterCard: React.FC<TrailRepeaterCardProps> = ({
             </div>
 
             <ul className="space-y-2.5">
-              {group.sites.map((site, idx) => (
+              {sortedSites.map((site, idx) => (
                 <CompactSiteRow
                   key={site.id}
                   site={site}

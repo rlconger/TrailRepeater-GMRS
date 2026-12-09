@@ -24,7 +24,7 @@ const LS_CACHED_COMMUNITY_REPEATERS_KEY = 'cachedCommunityRepeaters';
 const LS_CACHED_LEADERBOARD_KEY = 'cachedContributorLeaderboard';
 const LS_LOCAL_VERIFICATIONS_KEY = 'trailrepeater_local_verifications_v1';
 
-function generateUuid(): string {
+export function generateUuid(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
   }
