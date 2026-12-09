@@ -140,11 +140,20 @@ function sanitizeCachedRepeaters(items: Repeater[]): {
       didMigrate = true;
     }
 
+    const estimatedRangeMiles =
+      typeof r.estimatedRangeMiles === 'number' &&
+      Number.isFinite(r.estimatedRangeMiles) &&
+      r.estimatedRangeMiles > 0 &&
+      r.estimatedRangeMiles <= 250
+        ? Math.round(r.estimatedRangeMiles * 10) / 10
+        : null;
+
     return {
       ...r,
       latitude: lat,
       longitude: lon,
       elevationFt: elev,
+      estimatedRangeMiles,
       hasCoordinates,
       isMobileChannel,
       isRxOnly,

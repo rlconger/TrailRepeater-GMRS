@@ -69,11 +69,29 @@ export function formatElevationAdvantage(advantageFt: number): string {
   return 'Level with you';
 }
 
+export type EstimatedRangeStatus = 'inside' | 'edge' | 'outside';
+
+export function formatRangeMiles(miles: number): string {
+  return Number.isInteger(miles) ? String(miles) : miles.toFixed(1).replace(/\.0$/, '');
+}
+
+export function getEstimatedRangeStatus(
+  distanceMiles: number,
+  estimatedRangeMiles: number
+): EstimatedRangeStatus {
+  if (distanceMiles > estimatedRangeMiles) return 'outside';
+  if (distanceMiles > estimatedRangeMiles * 0.85) return 'edge';
+  return 'inside';
+}
+
 /**
  * Determines whether a repeater or trail channel is considered "In Range":
  * - Mobile / Trail channels stay visible (no fixed GPS required)
  * - Non-GMRS listen-only monitor channels without fixed GPS stay visible
- * - Fixed GPS repeaters must be within `maxRangeMiles` (default 60 mi)
+ * - If the repeater has an explicit `estimatedRangeMiles` (> 0):
+ *     the user MUST be within `estimatedRangeMiles` (so a closer 10-mi repeater at 15 mi
+ *     is properly treated as out of range, while a further 34.8-mi repeater at 25 mi is in range).
+ * - Otherwise, fixed GPS repeaters must be within `maxRangeMiles` (default 60 mi)
  *   AND not flagged as "Likely Blocked / Out of Range" (exceeding UHF radio horizon).
  */
 export function isSiteInRange(
@@ -83,6 +101,7 @@ export function isSiteInRange(
     hasCoordinates: boolean;
     distanceMiles: number | null;
     los: LosEstimate | null;
+    estimatedRangeMiles?: number | null;
   },
   isGmrs462Channel: boolean,
   maxRangeMiles: number
@@ -90,6 +109,16 @@ export function isSiteInRange(
   if (site.isMobileChannel) return true;
   if (site.isRxOnly && !isGmrs462Channel && !site.hasCoordinates) return true;
   if (!site.hasCoordinates || site.distanceMiles === null) return false;
+
+  const hasEstRange =
+    typeof site.estimatedRangeMiles === 'number' &&
+    Number.isFinite(site.estimatedRangeMiles) &&
+    site.estimatedRangeMiles > 0;
+
+  if (hasEstRange) {
+    return site.distanceMiles <= site.estimatedRangeMiles!;
+  }
+
   if (site.los && site.los.status === 'blocked') return false;
   return site.distanceMiles <= maxRangeMiles;
 }

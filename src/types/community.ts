@@ -23,6 +23,7 @@ export interface CommunitySubmission {
   latitude: number | null;
   longitude: number | null;
   elevationFt: number | null;
+  estimatedRangeMiles?: number | null;
   accessStatus: SubmissionAccessStatus;
   status?: 'active' | 'pending';
   notes?: string;
@@ -44,6 +45,7 @@ export interface SubmissionDraftPrefill {
   latitude?: number | null;
   longitude?: number | null;
   elevationFt?: number | null;
+  estimatedRangeMiles?: number | null;
   accessStatus?: SubmissionAccessStatus;
   notes?: string;
 }

@@ -618,6 +618,8 @@ export function mergeCommunityRepeaters(
           !existing.hasCoordinates && incoming.hasCoordinates
             ? incoming.elevationFt ?? existing.elevationFt
             : existing.elevationFt,
+        estimatedRangeMiles:
+          existing.estimatedRangeMiles ?? incoming.estimatedRangeMiles ?? null,
         hasCoordinates: existing.hasCoordinates || incoming.hasCoordinates,
         coordsAutoMatched:
           !existing.hasCoordinates && incoming.hasCoordinates ? false : existing.coordsAutoMatched,

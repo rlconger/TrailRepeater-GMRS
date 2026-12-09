@@ -184,10 +184,12 @@ export const CommunitySubmissionModal: React.FC<CommunitySubmissionModalProps> =
   const [rxToneSelect, setRxToneSelect] = useState<string>('141.3');
   const [rxDtcsCode, setRxDtcsCode] = useState<string>('');
 
-  // GPS Coordinates & Elevation
+  // GPS Coordinates, Elevation & Estimated Range
   const [latStr, setLatStr] = useState('');
   const [lonStr, setLonStr] = useState('');
   const [elevStr, setElevStr] = useState('');
+  const [rangeEnabled, setRangeEnabled] = useState(false);
+  const [rangeStr, setRangeStr] = useState('');
 
   // Channel Mode & Contributor Handle
   const [accessStatus, setAccessStatus] = useState<SubmissionAccessStatus>('open');
@@ -264,6 +266,10 @@ export const CommunitySubmissionModal: React.FC<CommunitySubmissionModalProps> =
     setElevStr(
       typeof prefill?.elevationFt === 'number' ? String(prefill.elevationFt) : ''
     );
+    const hasPrefillRange =
+      typeof prefill?.estimatedRangeMiles === 'number' && prefill.estimatedRangeMiles > 0;
+    setRangeEnabled(hasPrefillRange);
+    setRangeStr(hasPrefillRange ? String(prefill.estimatedRangeMiles) : '');
     setAccessStatus(prefill?.accessStatus ?? 'open');
     setHandle(contributorHandle);
     setNotes(prefill?.notes ?? '');
@@ -416,6 +422,16 @@ export const CommunitySubmissionModal: React.FC<CommunitySubmissionModalProps> =
       elevationFt = elevNum;
     }
 
+    let estimatedRangeMiles: number | null = null;
+    if (!isMobileSimplex && rangeEnabled && rangeStr.trim()) {
+      const rangeNum = Number.parseFloat(rangeStr.trim().replace(/[~a-z\s,]/gi, ''));
+      if (Number.isNaN(rangeNum) || rangeNum <= 0 || rangeNum > 250) {
+        setError('Enter an estimated range between 0.5 and 250 miles (e.g. 10 or 34.8).');
+        return null;
+      }
+      estimatedRangeMiles = Math.round(rangeNum * 10) / 10;
+    }
+
     if (cleanedHandle) {
       onSaveContributorHandle(cleanedHandle);
     }
@@ -434,6 +450,7 @@ export const CommunitySubmissionModal: React.FC<CommunitySubmissionModalProps> =
       latitude,
       longitude,
       elevationFt,
+      estimatedRangeMiles,
       notes: notes.trim() || undefined,
     };
   };
@@ -466,6 +483,7 @@ export const CommunitySubmissionModal: React.FC<CommunitySubmissionModalProps> =
       latitude: validated.latitude,
       longitude: validated.longitude,
       elevationFt: validated.elevationFt,
+      estimatedRangeMiles: validated.estimatedRangeMiles,
       accessStatus,
       notes: validated.notes,
       createdAt: new Date().toISOString(),
@@ -525,6 +543,7 @@ export const CommunitySubmissionModal: React.FC<CommunitySubmissionModalProps> =
       latitude: validated.latitude,
       longitude: validated.longitude,
       elevationFt: validated.elevationFt,
+      estimatedRangeMiles: validated.estimatedRangeMiles,
       hasCoordinates: hasCoords,
       isMobileChannel: isMobileSimplex,
       isRxOnly: accessStatus === 'rx-only',
@@ -1519,6 +1538,43 @@ export const CommunitySubmissionModal: React.FC<CommunitySubmissionModalProps> =
                         className="min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-2.5 font-mono text-xs tabular-nums text-slate-900 focus:border-amber-500 focus:outline-none dark:border-slate-700 dark:bg-[#14181F] dark:text-slate-100"
                       />
                     </div>
+                  </div>
+
+                  {/* Optional Estimated Range (~ mi) */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/80 pt-2.5 dark:border-slate-800">
+                    <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={rangeEnabled}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setRangeEnabled(checked);
+                          if (!checked) setRangeStr('');
+                        }}
+                        className="h-4 w-4 rounded border-slate-300 accent-amber-600 dark:border-slate-600 dark:accent-amber-500 cursor-pointer"
+                      />
+                      <span>Set Estimated Range (~ mi)</span>
+                    </label>
+
+                    {rangeEnabled && (
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono text-xs font-bold text-slate-500 dark:text-slate-400">
+                          ~
+                        </span>
+                        <input
+                          id="add-range-input"
+                          type="text"
+                          inputMode="decimal"
+                          value={rangeStr}
+                          onChange={(e) => setRangeStr(e.target.value)}
+                          placeholder="e.g. 34.8"
+                          className="min-h-[36px] w-24 rounded-lg border border-slate-300 bg-white px-2.5 font-mono text-xs font-bold tabular-nums text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:border-amber-500 focus:outline-none dark:border-slate-700 dark:bg-[#14181F] dark:text-slate-100"
+                        />
+                        <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                          mi
+                        </span>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}

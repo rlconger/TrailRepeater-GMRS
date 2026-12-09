@@ -42,6 +42,7 @@ export interface Repeater {
   packId?: RegionalPackId; // Built-in Western US starter pack identifier
   memoryChannel?: number; // Exact CHIRP programmed memory slot (e.g. 106)
   coordsAutoMatched?: boolean; // True when coordinates came from corridor dictionary
+  estimatedRangeMiles?: number | null; // Optional user/known estimated coverage radius in miles (e.g. 10 or 34.8)
 }
 
 export interface LocationPreset {
@@ -74,6 +75,7 @@ export interface RepeaterWithDistance extends Repeater {
   isStandardPair: boolean;
   los: LosEstimate | null;
   isInRange?: boolean;
+  isWithinEstimatedRange?: boolean | null; // true = inside ~range, false = outside ~range, null = no ~range set
 }
 
 export interface ChannelSetupGroup {

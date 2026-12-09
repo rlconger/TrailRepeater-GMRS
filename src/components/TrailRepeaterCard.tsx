@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -11,6 +12,7 @@ import {
   MapPinOff,
   Navigation,
   Pencil,
+  Radar,
   Radio,
   RadioTower,
   Share2,
@@ -27,7 +29,11 @@ import type {
   RigActivityMode,
 } from '../types/repeater';
 import { formatCoordinates, formatDistance } from '../utils/geo';
-import { formatElevationAdvantage } from '../utils/los';
+import {
+  formatElevationAdvantage,
+  formatRangeMiles,
+  getEstimatedRangeStatus,
+} from '../utils/los';
 import {
   formatChannelLabel,
   formatToneDisplay,
@@ -53,6 +59,7 @@ interface TrailRepeaterCardProps {
   onOpenOfflineShare: (group: ChannelSetupGroup) => void;
   onEditSiteGps: (site: Repeater) => void;
   onToggleMobileChannel: (id: string, isMobile: boolean) => void;
+  onUpdateEstimatedRange: (siteId: string, rangeMiles: number | null) => Promise<void>;
   onDeleteImported?: (id: string) => void;
   onExplainTerm: (termId: GmrsTermId) => void;
 }
@@ -64,6 +71,7 @@ interface CompactSiteRowProps {
   mutedOutOfRange?: boolean;
   onEditSiteGps: (site: Repeater) => void;
   onToggleMobileChannel: (id: string, isMobile: boolean) => void;
+  onUpdateEstimatedRange: (siteId: string, rangeMiles: number | null) => Promise<void>;
   onDeleteImported?: (id: string) => void;
   onExplainTerm: (termId: GmrsTermId) => void;
 }
@@ -75,10 +83,29 @@ const CompactSiteRow: React.FC<CompactSiteRowProps> = ({
   mutedOutOfRange = false,
   onEditSiteGps,
   onToggleMobileChannel,
+  onUpdateEstimatedRange,
   onDeleteImported,
   onExplainTerm,
 }) => {
   const [detailsOpen, setDetailsOpen] = useState(false);
+
+  const savedRange =
+    typeof site.estimatedRangeMiles === 'number' &&
+    Number.isFinite(site.estimatedRangeMiles) &&
+    site.estimatedRangeMiles > 0
+      ? site.estimatedRangeMiles
+      : null;
+
+  const [rangeEnabled, setRangeEnabled] = useState<boolean>(savedRange !== null);
+  const [rangeInput, setRangeInput] = useState<string>(
+    savedRange !== null ? formatRangeMiles(savedRange) : ''
+  );
+  const rangeInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setRangeEnabled(savedRange !== null);
+    setRangeInput(savedRange !== null ? formatRangeMiles(savedRange) : '');
+  }, [savedRange]);
 
   const isMobile = Boolean(site.isMobileChannel);
   const isRxOnly = Boolean(site.isRxOnly);
@@ -92,6 +119,54 @@ const CompactSiteRow: React.FC<CompactSiteRowProps> = ({
     site.cardinal !== null;
 
   const isMissingFixedGps = !hasCoords && !isMobile && !isNonGmrsRxOnly;
+
+  const rangeStatus =
+    savedRange !== null && site.distanceMiles !== null
+      ? getEstimatedRangeStatus(site.distanceMiles, savedRange)
+      : null;
+
+  const parsedInputNum = Number.parseFloat(rangeInput.trim());
+  const isValidInputNum =
+    !Number.isNaN(parsedInputNum) && parsedInputNum > 0 && parsedInputNum <= 250;
+  const isRangeDirty =
+    rangeEnabled &&
+    isValidInputNum &&
+    (savedRange === null || Math.abs(parsedInputNum - savedRange) >= 0.05);
+
+  const commitRangeInput = () => {
+    const trimmed = rangeInput.trim();
+    if (!trimmed) {
+      if (savedRange !== null) {
+        void onUpdateEstimatedRange(site.id, null);
+      }
+      return;
+    }
+    const num = Number.parseFloat(trimmed);
+    if (!Number.isNaN(num) && num > 0 && num <= 250) {
+      const rounded = Math.round(num * 10) / 10;
+      setRangeInput(formatRangeMiles(rounded));
+      if (savedRange === null || Math.abs(rounded - savedRange) >= 0.05) {
+        void onUpdateEstimatedRange(site.id, rounded);
+      }
+    } else if (savedRange !== null) {
+      setRangeInput(formatRangeMiles(savedRange));
+    }
+  };
+
+  const handleToggleRangeCheckbox = (checked: boolean) => {
+    setRangeEnabled(checked);
+    if (checked) {
+      window.setTimeout(() => {
+        rangeInputRef.current?.focus();
+        rangeInputRef.current?.select();
+      }, 20);
+    } else {
+      setRangeInput('');
+      if (savedRange !== null) {
+        void onUpdateEstimatedRange(site.id, null);
+      }
+    }
+  };
 
   // Riders' reports: a repeater 3+ riders reported down is dimmed (and sorted last by the card).
   const checkView = useRepeaterCheck(getRepeaterCheckKey(site));
@@ -181,6 +256,37 @@ const CompactSiteRow: React.FC<CompactSiteRowProps> = ({
                 {site.los && (
                   <LosBadge los={site.los} pillOnly onExplainTerm={onExplainTerm} />
                 )}
+                {savedRange !== null && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onExplainTerm('est-range');
+                    }}
+                    title={
+                      rangeStatus === 'outside'
+                        ? `Outside this repeater's ~${formatRangeMiles(savedRange)} mi range`
+                        : rangeStatus === 'edge'
+                          ? `Near edge of ~${formatRangeMiles(savedRange)} mi range`
+                          : `Within ~${formatRangeMiles(savedRange)} mi estimated range`
+                    }
+                    className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums whitespace-nowrap transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-500 ${
+                      rangeStatus === 'outside'
+                        ? 'border-red-300 bg-red-50 text-red-800 hover:border-red-500 dark:border-red-500/45 dark:bg-red-950/50 dark:text-red-300'
+                        : rangeStatus === 'edge'
+                          ? 'border-amber-300 bg-amber-50 text-amber-900 hover:border-amber-500 dark:border-amber-500/45 dark:bg-amber-500/15 dark:text-amber-300'
+                          : 'border-sky-300 bg-sky-50 text-sky-900 hover:border-sky-500 dark:border-sky-500/45 dark:bg-sky-500/15 dark:text-sky-300'
+                    }`}
+                  >
+                    <Radar className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    <span>
+                      {rangeStatus === 'outside'
+                        ? `Out of ~${formatRangeMiles(savedRange)} mi`
+                        : `~${formatRangeMiles(savedRange)} mi`}
+                    </span>
+                    <HelpCircle className="h-2.5 w-2.5 shrink-0 opacity-70" aria-hidden="true" />
+                  </button>
+                )}
               </>
             ) : isMobile ? (
               <span className="inline-flex items-center gap-1 rounded-md border border-sky-200 bg-sky-50/90 px-2 py-0.5 text-[11px] font-semibold text-sky-900 dark:border-sky-500/35 dark:bg-sky-950/50 dark:text-sky-200">
@@ -215,6 +321,84 @@ const CompactSiteRow: React.FC<CompactSiteRowProps> = ({
             />
           </button>
         </div>
+
+        {/* Inline Estimated Range (~ Range) Checkmark + Input Box */}
+        {!isMobile && !isNonGmrsRxOnly && (
+          <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-slate-200/85 bg-slate-50/75 px-2.5 py-1.5 dark:border-slate-800 dark:bg-[#0F1319]/90">
+            <label className="inline-flex min-h-[28px] items-center gap-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={rangeEnabled}
+                onChange={(e) => handleToggleRangeCheckbox(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 accent-sky-600 dark:accent-amber-500 cursor-pointer"
+              />
+              <span>~ Range</span>
+            </label>
+
+            {rangeEnabled ? (
+              <div className="flex items-center gap-1.5">
+                <div className="inline-flex items-center rounded-md border border-slate-300 bg-white px-2 py-0.5 focus-within:border-amber-500 focus-within:ring-1 focus-within:ring-amber-500/40 dark:border-slate-700 dark:bg-[#14181F]">
+                  <span className="font-mono text-[11px] font-bold text-slate-400 mr-0.5">~</span>
+                  <input
+                    ref={rangeInputRef}
+                    type="number"
+                    inputMode="decimal"
+                    step="0.1"
+                    min="0.5"
+                    max="250"
+                    value={rangeInput}
+                    onChange={(e) => setRangeInput(e.target.value)}
+                    onBlur={commitRangeInput}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.currentTarget.blur();
+                      }
+                    }}
+                    placeholder="e.g. 34.8"
+                    aria-label={`Estimated range in miles for ${site.siteName}`}
+                    className="w-16 bg-transparent font-mono text-xs font-bold tabular-nums text-slate-950 placeholder:font-normal placeholder:text-slate-400 focus:outline-none dark:text-slate-50"
+                  />
+                  <span className="ml-0.5 font-mono text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    mi
+                  </span>
+                </div>
+
+                {isRangeDirty && (
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={commitRangeInput}
+                    aria-label="Save estimated range"
+                    className="inline-flex min-h-[26px] items-center gap-0.5 rounded-md bg-emerald-600 px-2 py-0.5 text-[11px] font-bold text-white hover:bg-emerald-700 dark:bg-amber-500 dark:text-slate-950 cursor-pointer"
+                  >
+                    <Check className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    <span>Set</span>
+                  </button>
+                )}
+
+                {savedRange !== null && site.distanceMiles !== null && !isRangeDirty && (
+                  <span
+                    className={`text-[11px] font-semibold ${
+                      rangeStatus === 'outside'
+                        ? 'text-red-700 dark:text-red-400'
+                        : rangeStatus === 'edge'
+                          ? 'text-amber-700 dark:text-amber-400'
+                          : 'text-emerald-700 dark:text-emerald-400'
+                    }`}
+                  >
+                    {rangeStatus === 'outside'
+                      ? `${(site.distanceMiles - savedRange).toFixed(1)} mi past range`
+                      : 'Inside circle'}
+                  </span>
+                )}
+              </div>
+            ) : (
+              <span className="text-[11px] text-slate-400 dark:text-slate-500">
+                Set known coverage radius for map circle
+              </span>
+            )}
+          </div>
+        )}
 
         {/* Immediate 1-tap repair actions when a fixed CSV site is missing GPS */}
         {isMissingFixedGps && (
@@ -312,6 +496,30 @@ const CompactSiteRow: React.FC<CompactSiteRowProps> = ({
               </div>
             )}
 
+            {savedRange !== null && (
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <span className="font-semibold text-sky-700 dark:text-sky-300">
+                  Est. Range: ~{formatRangeMiles(savedRange)} mi
+                </span>
+                {site.distanceMiles !== null && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span
+                      className={
+                        rangeStatus === 'outside'
+                          ? 'font-sans font-semibold text-red-700 dark:text-red-400'
+                          : 'font-sans font-semibold text-emerald-700 dark:text-emerald-400'
+                      }
+                    >
+                      {rangeStatus === 'outside'
+                        ? `You are ${(site.distanceMiles - savedRange).toFixed(1)} mi outside range`
+                        : `${(savedRange - site.distanceMiles).toFixed(1)} mi margin inside coverage`}
+                    </span>
+                  </>
+                )}
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
               <span>
                 GPS:{' '}
@@ -390,6 +598,7 @@ export const TrailRepeaterCard: React.FC<TrailRepeaterCardProps> = ({
   onOpenOfflineShare,
   onEditSiteGps,
   onToggleMobileChannel,
+  onUpdateEstimatedRange,
   onDeleteImported,
   onExplainTerm,
 }) => {
@@ -725,6 +934,7 @@ export const TrailRepeaterCard: React.FC<TrailRepeaterCardProps> = ({
                   groupAllMissingGps={group.allMissingGps}
                   onEditSiteGps={onEditSiteGps}
                   onToggleMobileChannel={onToggleMobileChannel}
+                  onUpdateEstimatedRange={onUpdateEstimatedRange}
                   onDeleteImported={onDeleteImported}
                   onExplainTerm={onExplainTerm}
                 />
@@ -767,6 +977,7 @@ export const TrailRepeaterCard: React.FC<TrailRepeaterCardProps> = ({
                         mutedOutOfRange
                         onEditSiteGps={onEditSiteGps}
                         onToggleMobileChannel={onToggleMobileChannel}
+                        onUpdateEstimatedRange={onUpdateEstimatedRange}
                         onDeleteImported={onDeleteImported}
                         onExplainTerm={onExplainTerm}
                       />

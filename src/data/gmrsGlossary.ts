@@ -7,7 +7,8 @@ export type GmrsTermId =
   | 'tx-rx'
   | 'rx-only'
   | 'tx-rx-tone'
-  | 'privacy-code';
+  | 'privacy-code'
+  | 'est-range';
 
 export type GlossaryBadgeTone = 'emerald' | 'amber' | 'red' | 'sky' | 'slate';
 
@@ -172,6 +173,21 @@ export const GMRS_GLOSSARY: GmrsGlossaryTerm[] = [
       'If your radio asks for a "Privacy Code" or "Sub-Code", enter the GMRS Code number (e.g., Code 22). If your radio asks for a frequency in Hz (like Baofeng, Wouxun, or BTECH), enter the CTCSS Hz number (e.g., 141.3 Hz).',
     trailTip:
       'TrailRepeater translates both automatically so mixed groups with Midland and Wouxun radios can connect on the first try.',
+  },
+  {
+    id: 'est-range',
+    title: 'Estimated Range (~ Range)',
+    badgeLabel: '~ Range (Coverage Radius)',
+    badgeTone: 'sky',
+    badgeIcon: 'signal',
+    category: 'Signal & Line of Sight',
+    summary: 'Known real-world coverage radius of a specific repeater in miles.',
+    plainEnglish:
+      'Not all repeaters have the same power, antenna height, or coverage. A closer low-power neighborhood repeater might only reach 10 miles, while a mountaintop repeater further away might cover 35+ miles. Setting a repeater’s ~Range draws its exact coverage circle on Map View and ranks reachable repeaters above closer ones you cannot hit.',
+    radioAction:
+      'Check the ~ Range box on any repeater card to enter its published or field-tested coverage in miles (e.g., 10 or 34.8). Open Map View to see which green range circles cover your blue GPS dot.',
+    trailTip:
+      'A further repeater whose green range circle covers your position is almost always a better choice than a closer repeater whose dashed red circle stops short of you.',
   },
 ];
 

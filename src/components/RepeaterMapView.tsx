@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import {
+  Check,
   CheckCircle2,
   Crosshair,
   Download,
@@ -10,6 +11,7 @@ import {
   Maximize2,
   Navigation,
   Pencil,
+  Radar,
   Radio,
   Share2,
   Volume2,
@@ -24,6 +26,7 @@ import type {
   UserCoordinates,
 } from '../types/repeater';
 import { formatDistance } from '../utils/geo';
+import { formatRangeMiles, getEstimatedRangeStatus } from '../utils/los';
 import {
   buildSetupGroupKey,
   formatChannelLabel,
@@ -31,6 +34,8 @@ import {
   normalizeToneFilterKey,
 } from '../utils/radioTranslator';
 import { LosBadge } from './LosBadge';
+
+const METERS_PER_MILE = 1609.344;
 
 const TILE_CACHE_NAME = 'map-tiles';
 
@@ -145,6 +150,7 @@ interface RepeaterMapViewProps {
   channelLabelMode: ChannelLabelMode;
   onOpenOfflineShare: (group: ChannelSetupGroup) => void;
   onEditSiteGps: (site: Repeater) => void;
+  onUpdateEstimatedRange: (siteId: string, rangeMiles: number | null) => Promise<void>;
   onExplainTerm: (termId: GmrsTermId) => void;
 }
 
@@ -155,17 +161,22 @@ export const RepeaterMapView: React.FC<RepeaterMapViewProps> = ({
   channelLabelMode,
   onOpenOfflineShare,
   onEditSiteGps,
+  onUpdateEstimatedRange,
   onExplainTerm,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const tileLayerRef = useRef<L.TileLayer | null>(null);
   const userMarkerRef = useRef<L.Marker | null>(null);
+  const rangeCirclesLayerRef = useRef<L.LayerGroup | null>(null);
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
   const sightlineRef = useRef<L.Polyline | null>(null);
 
   const [tileStyle, setTileStyle] = useState<TileStyleId>('topo');
+  const [showRangeCircles, setShowRangeCircles] = useState<boolean>(true);
   const [selectedRepeaterId, setSelectedRepeaterId] = useState<string | null>(null);
+  const [popupRangeEnabled, setPopupRangeEnabled] = useState<boolean>(false);
+  const [popupRangeInput, setPopupRangeInput] = useState<string>('');
 
   // Offline tile pre-fetching progress state
   const [isCachingTiles, setIsCachingTiles] = useState(false);
@@ -183,10 +194,32 @@ export const RepeaterMapView: React.FC<RepeaterMapViewProps> = ({
     [repeaters]
   );
 
+  const rangeCircleCount = useMemo(
+    () =>
+      mappableRepeaters.filter(
+        (r) =>
+          typeof r.estimatedRangeMiles === 'number' &&
+          Number.isFinite(r.estimatedRangeMiles) &&
+          r.estimatedRangeMiles > 0
+      ).length,
+    [mappableRepeaters]
+  );
+
   const selectedRepeater = useMemo(
     () => mappableRepeaters.find((r) => r.id === selectedRepeaterId) ?? null,
     [mappableRepeaters, selectedRepeaterId]
   );
+
+  useEffect(() => {
+    const saved =
+      selectedRepeater &&
+      typeof selectedRepeater.estimatedRangeMiles === 'number' &&
+      selectedRepeater.estimatedRangeMiles > 0
+        ? selectedRepeater.estimatedRangeMiles
+        : null;
+    setPopupRangeEnabled(saved !== null);
+    setPopupRangeInput(saved !== null ? formatRangeMiles(saved) : '');
+  }, [selectedRepeater?.id, selectedRepeater?.estimatedRangeMiles]);
 
   const selectedGroup = useMemo(() => {
     if (!selectedRepeater) return null;
@@ -220,7 +253,9 @@ export const RepeaterMapView: React.FC<RepeaterMapViewProps> = ({
       zoomControl: true,
     });
 
+    const rangeCirclesGroup = L.layerGroup().addTo(map);
     const markersGroup = L.layerGroup().addTo(map);
+    rangeCirclesLayerRef.current = rangeCirclesGroup;
     markersLayerRef.current = markersGroup;
     mapRef.current = map;
 
@@ -233,6 +268,7 @@ export const RepeaterMapView: React.FC<RepeaterMapViewProps> = ({
       mapRef.current = null;
       tileLayerRef.current = null;
       userMarkerRef.current = null;
+      rangeCirclesLayerRef.current = null;
       markersLayerRef.current = null;
       sightlineRef.current = null;
     };
@@ -294,7 +330,78 @@ export const RepeaterMapView: React.FC<RepeaterMapViewProps> = ({
     });
   }, [userCoords.latitude, userCoords.longitude, userCoords.label]);
 
-  // Plot repeater pins colored by LOS viability
+  // Plot estimated range circles beneath repeater pins
+  useEffect(() => {
+    const circleLayer = rangeCirclesLayerRef.current;
+    if (!circleLayer) return;
+    circleLayer.clearLayers();
+
+    if (!showRangeCircles) return;
+
+    for (const r of mappableRepeaters) {
+      if (r.latitude === null || r.longitude === null) continue;
+      const estRange = r.estimatedRangeMiles;
+      if (typeof estRange !== 'number' || !Number.isFinite(estRange) || estRange <= 0) {
+        continue;
+      }
+
+      const isSelected = r.id === selectedRepeaterId;
+      const rangeStatus =
+        r.distanceMiles !== null ? getEstimatedRangeStatus(r.distanceMiles, estRange) : 'inside';
+
+      const strokeColor =
+        rangeStatus === 'outside'
+          ? '#DC2626'
+          : rangeStatus === 'edge'
+            ? '#D97706'
+            : '#059669';
+
+      const fillColor =
+        rangeStatus === 'outside'
+          ? '#EF4444'
+          : rangeStatus === 'edge'
+            ? '#F59E0B'
+            : '#10B981';
+
+      const circle = L.circle([r.latitude, r.longitude], {
+        radius: estRange * METERS_PER_MILE,
+        color: strokeColor,
+        weight: isSelected ? 2.5 : 1.75,
+        opacity: isSelected ? 0.95 : 0.72,
+        dashArray: rangeStatus === 'outside' ? '6, 6' : undefined,
+        fillColor,
+        fillOpacity:
+          rangeStatus === 'outside'
+            ? isSelected
+              ? 0.14
+              : 0.05
+            : isSelected
+              ? 0.2
+              : 0.09,
+      });
+
+      const statusNote =
+        r.distanceMiles !== null
+          ? rangeStatus === 'outside'
+            ? ` · Out of range (${(r.distanceMiles - estRange).toFixed(1)} mi past)`
+            : ` · Inside coverage`
+          : '';
+
+      circle.bindTooltip(
+        `${r.siteName} · ~${formatRangeMiles(estRange)} mi range${statusNote}`,
+        { sticky: true, direction: 'top' }
+      );
+
+      circle.on('click', (e) => {
+        L.DomEvent.stopPropagation(e);
+        setSelectedRepeaterId(r.id);
+      });
+
+      circle.addTo(circleLayer);
+    }
+  }, [mappableRepeaters, selectedRepeaterId, showRangeCircles]);
+
+  // Plot repeater pins colored by estimated range / LOS viability
   useEffect(() => {
     const layerGroup = markersLayerRef.current;
     if (!layerGroup) return;
@@ -304,14 +411,28 @@ export const RepeaterMapView: React.FC<RepeaterMapViewProps> = ({
       if (r.latitude === null || r.longitude === null) continue;
 
       const isSelected = r.id === selectedRepeaterId;
+      const hasEstRange =
+        typeof r.estimatedRangeMiles === 'number' &&
+        Number.isFinite(r.estimatedRangeMiles) &&
+        r.estimatedRangeMiles > 0;
+      const estStatus =
+        hasEstRange && r.distanceMiles !== null
+          ? getEstimatedRangeStatus(r.distanceMiles, r.estimatedRangeMiles!)
+          : null;
       const losStatus = r.los?.status ?? 'strong';
 
       const bgColor =
-        losStatus === 'strong'
-          ? '#059669' // emerald-600
-          : losStatus === 'fringe'
+        estStatus === 'outside'
+          ? '#DC2626' // red-600
+          : estStatus === 'edge'
             ? '#D97706' // amber-600
-            : '#DC2626'; // red-600
+            : estStatus === 'inside'
+              ? '#059669' // emerald-600
+              : losStatus === 'strong'
+                ? '#059669' // emerald-600
+                : losStatus === 'fringe'
+                  ? '#D97706' // amber-600
+                  : '#DC2626'; // red-600
 
       const pinLabel =
         channelLabelMode === 'ch-23-30'
@@ -552,6 +673,23 @@ export const RepeaterMapView: React.FC<RepeaterMapViewProps> = ({
             <Maximize2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span className="hidden sm:inline">Fit All Pins</span>
           </button>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={showRangeCircles}
+            onClick={() => setShowRangeCircles((prev) => !prev)}
+            className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+              showRangeCircles
+                ? 'border-sky-500 bg-sky-50 text-sky-900 dark:border-sky-400/70 dark:bg-sky-500/20 dark:text-sky-200'
+                : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#1B212C] dark:text-slate-400 dark:hover:bg-[#222936]'
+            }`}
+          >
+            <Radar className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>
+              Range Circles{rangeCircleCount > 0 ? ` (${rangeCircleCount})` : ''}
+            </span>
+          </button>
         </div>
 
         {/* Offline Tile Cache Action */}
@@ -785,6 +923,99 @@ export const RepeaterMapView: React.FC<RepeaterMapViewProps> = ({
                 />
               </div>
             )}
+
+            {/* Inline Estimated Range (~ Range) Circle Control inside Map Popup */}
+            <div className="mt-2.5 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/90 px-3 py-2 dark:border-slate-800 dark:bg-[#0F1319]">
+              <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={popupRangeEnabled}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setPopupRangeEnabled(checked);
+                    if (!checked) {
+                      setPopupRangeInput('');
+                      void onUpdateEstimatedRange(selectedRepeater.id, null);
+                    }
+                  }}
+                  className="h-4 w-4 rounded border-slate-300 accent-sky-600 dark:accent-amber-500 cursor-pointer"
+                />
+                <Radar className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" aria-hidden="true" />
+                <span>~ Range Circle</span>
+              </label>
+
+              {popupRangeEnabled ? (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="inline-flex items-center rounded-lg border border-slate-300 bg-white px-2 py-0.5 dark:border-slate-700 dark:bg-[#14181F]">
+                    <span className="font-mono text-xs font-bold text-slate-400 mr-0.5">~</span>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      step="0.1"
+                      min="0.5"
+                      max="250"
+                      value={popupRangeInput}
+                      onChange={(e) => setPopupRangeInput(e.target.value)}
+                      onBlur={() => {
+                        const num = Number.parseFloat(popupRangeInput.trim());
+                        if (!Number.isNaN(num) && num > 0 && num <= 250) {
+                          const rounded = Math.round(num * 10) / 10;
+                          setPopupRangeInput(formatRangeMiles(rounded));
+                          void onUpdateEstimatedRange(selectedRepeater.id, rounded);
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') e.currentTarget.blur();
+                      }}
+                      placeholder="34.8"
+                      aria-label={`Estimated range in miles for ${selectedRepeater.siteName}`}
+                      className="w-16 bg-transparent font-mono text-xs font-bold tabular-nums text-slate-950 focus:outline-none dark:text-slate-50"
+                    />
+                    <span className="ml-0.5 font-mono text-xs font-semibold text-slate-500 dark:text-slate-400">
+                      mi
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      const num = Number.parseFloat(popupRangeInput.trim());
+                      if (!Number.isNaN(num) && num > 0 && num <= 250) {
+                        const rounded = Math.round(num * 10) / 10;
+                        setPopupRangeInput(formatRangeMiles(rounded));
+                        setShowRangeCircles(true);
+                        void onUpdateEstimatedRange(selectedRepeater.id, rounded);
+                      }
+                    }}
+                    className="inline-flex min-h-[28px] items-center gap-1 rounded-lg bg-emerald-600 px-2 py-0.5 text-[11px] font-bold text-white hover:bg-emerald-700 dark:bg-amber-500 dark:text-slate-950 cursor-pointer"
+                  >
+                    <Check className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    <span>Apply</span>
+                  </button>
+                  {typeof selectedRepeater.estimatedRangeMiles === 'number' &&
+                    selectedRepeater.estimatedRangeMiles > 0 &&
+                    selectedRepeater.distanceMiles !== null && (
+                      <span
+                        className={`text-[11px] font-semibold ${
+                          selectedRepeater.distanceMiles > selectedRepeater.estimatedRangeMiles
+                            ? 'text-red-700 dark:text-red-400'
+                            : 'text-emerald-700 dark:text-emerald-400'
+                        }`}
+                      >
+                        {selectedRepeater.distanceMiles > selectedRepeater.estimatedRangeMiles
+                          ? `Outside by ${(
+                              selectedRepeater.distanceMiles - selectedRepeater.estimatedRangeMiles
+                            ).toFixed(1)} mi`
+                          : 'You are inside coverage'}
+                      </span>
+                    )}
+                </div>
+              ) : (
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Check to draw coverage circle on map
+                </span>
+              )}
+            </div>
 
             {/* Actions */}
             <div className="mt-3 flex items-center gap-2">

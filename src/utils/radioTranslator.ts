@@ -526,6 +526,11 @@ export function groupRepeatersByChannelSetup(
 
   for (const [groupKey, rawSites] of map.entries()) {
     const sites = [...rawSites].sort((a, b) => {
+      // Repeaters explicitly beyond their stated ~Range sort below reachable sites
+      const aBeyondEst = a.isWithinEstimatedRange === false ? 1 : 0;
+      const bBeyondEst = b.isWithinEstimatedRange === false ? 1 : 0;
+      if (aBeyondEst !== bBeyondEst) return aBeyondEst - bBeyondEst;
+
       if (a.distanceMiles !== null && b.distanceMiles !== null) {
         return a.distanceMiles - b.distanceMiles;
       }
@@ -535,11 +540,19 @@ export function groupRepeatersByChannelSetup(
     });
 
     const first = sites[0];
+    const reachableDistances = sites
+      .filter((s) => s.isWithinEstimatedRange !== false)
+      .map((s) => s.distanceMiles)
+      .filter((d): d is number => d !== null);
     const knownDistances = sites
       .map((s) => s.distanceMiles)
       .filter((d): d is number => d !== null);
     const closestDistanceMiles =
-      knownDistances.length > 0 ? Math.min(...knownDistances) : null;
+      reachableDistances.length > 0
+        ? Math.min(...reachableDistances)
+        : knownDistances.length > 0
+          ? Math.min(...knownDistances)
+          : null;
 
     const memorySet = new Set<number>();
     for (const s of sites) {
@@ -593,8 +606,17 @@ export function groupRepeatersByChannelSetup(
     });
   }
 
-  // Sort unified cards: known closest distance ascending first, then mobile/trail, then RX-only non-GPS, then missing GPS
+  // Sort unified cards: reachable sites first (so a further 34.8 mi repeater beats a closer 10 mi
+  // repeater that cannot reach you), then known closest distance ascending, then mobile/trail, then RX-only, then missing GPS
   groups.sort((a, b) => {
+    const aAllBeyondEst =
+      a.sites.length > 0 && a.sites.every((s) => s.isWithinEstimatedRange === false) ? 1 : 0;
+    const bAllBeyondEst =
+      b.sites.length > 0 && b.sites.every((s) => s.isWithinEstimatedRange === false) ? 1 : 0;
+    if (aAllBeyondEst !== bAllBeyondEst) {
+      return aAllBeyondEst - bAllBeyondEst;
+    }
+
     if (a.closestDistanceMiles !== null && b.closestDistanceMiles !== null) {
       return a.closestDistanceMiles - b.closestDistanceMiles;
     }

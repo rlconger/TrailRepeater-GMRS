@@ -9,6 +9,7 @@ export interface SiteGpsUpdate {
   latitude: number | null;
   longitude: number | null;
   elevationFt: number | null;
+  estimatedRangeMiles: number | null;
   callsign: string;
   notes: string;
   isRxOnly: boolean;
@@ -67,6 +68,8 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
   const [latStr, setLatStr] = useState('');
   const [lonStr, setLonStr] = useState('');
   const [elevStr, setElevStr] = useState('');
+  const [rangeEnabled, setRangeEnabled] = useState(false);
+  const [rangeStr, setRangeStr] = useState('');
   const [callsign, setCallsign] = useState('');
   const [notes, setNotes] = useState('');
   const [isRxOnly, setIsRxOnly] = useState(false);
@@ -84,6 +87,10 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
     setLatStr(site.latitude !== null ? site.latitude.toFixed(5) : '');
     setLonStr(site.longitude !== null ? site.longitude.toFixed(5) : '');
     setElevStr(site.elevationFt !== null ? String(site.elevationFt) : '');
+    const hasRange =
+      typeof site.estimatedRangeMiles === 'number' && site.estimatedRangeMiles > 0;
+    setRangeEnabled(hasRange);
+    setRangeStr(hasRange ? String(site.estimatedRangeMiles) : '');
     setCallsign(site.callsign ?? '');
     setNotes(site.notes ?? '');
     setIsRxOnly(Boolean(site.isRxOnly));
@@ -198,11 +205,25 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
       elevationFt = elevNum;
     }
 
+    let estimatedRangeMiles: number | null = null;
+    if (rangeEnabled) {
+      const rangeClean = rangeStr.trim().replace(/[~a-z\s,]/gi, '');
+      if (rangeClean) {
+        const rangeNum = Number.parseFloat(rangeClean);
+        if (Number.isNaN(rangeNum) || rangeNum <= 0 || rangeNum > 250) {
+          setError('Enter an estimated range between 0.5 and 250 miles (e.g. 10 or 34.8).');
+          return;
+        }
+        estimatedRangeMiles = Math.round(rangeNum * 10) / 10;
+      }
+    }
+
     await onSave({
       id: site.id,
       latitude,
       longitude,
       elevationFt,
+      estimatedRangeMiles,
       callsign: callsign.trim().toUpperCase(),
       notes: notes.trim(),
       isRxOnly,
@@ -431,6 +452,55 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
             </div>
           </div>
 
+          {/* Optional Estimated Range (~ mi) */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50/90 p-3 dark:border-slate-800 dark:bg-[#0E1116]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-200 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={rangeEnabled}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setRangeEnabled(checked);
+                    setError(null);
+                    if (!checked) {
+                      setRangeStr('');
+                    }
+                  }}
+                  className="h-4 w-4 rounded border-slate-300 accent-amber-600 dark:border-slate-600 dark:accent-amber-500 cursor-pointer"
+                />
+                <span>Set Estimated Range (~ mi)</span>
+              </label>
+
+              {rangeEnabled && (
+                <div className="flex items-center gap-1.5">
+                  <span className="font-mono text-xs font-bold text-slate-500 dark:text-slate-400">
+                    ~
+                  </span>
+                  <input
+                    id="gps-range-input"
+                    type="text"
+                    inputMode="decimal"
+                    value={rangeStr}
+                    onChange={(e) => {
+                      setRangeStr(e.target.value);
+                      setError(null);
+                    }}
+                    placeholder="e.g. 34.8"
+                    className="min-h-[38px] w-24 rounded-lg border border-slate-300 bg-white px-2.5 font-mono text-xs font-bold tabular-nums text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500/30 dark:border-slate-700 dark:bg-[#14181F] dark:text-slate-100"
+                  />
+                  <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    mi
+                  </span>
+                </div>
+              )}
+            </div>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+              Draws a coverage circle on Map View and flags if you are outside this repeater&apos;s
+              reach (e.g., 10 mi vs. 34.8 mi).
+            </p>
+          </div>
+
           {/* Optional Notes */}
           <div>
             <label
@@ -468,6 +538,9 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
                 const parsedLat = Number.parseFloat(latStr.trim());
                 const parsedLon = Number.parseFloat(lonStr.trim());
                 const parsedElev = Number.parseInt(elevStr.trim().replace(/,/g, ''), 10);
+                const parsedRange = rangeEnabled
+                  ? Number.parseFloat(rangeStr.trim().replace(/[~a-z\s,]/gi, ''))
+                  : Number.NaN;
                 onClose();
                 onOpenCommunitySubmit({
                   kind: 'gps-fix',
@@ -483,6 +556,10 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
                   latitude: !Number.isNaN(parsedLat) ? parsedLat : site.latitude,
                   longitude: !Number.isNaN(parsedLon) ? parsedLon : site.longitude,
                   elevationFt: !Number.isNaN(parsedElev) ? parsedElev : site.elevationFt,
+                  estimatedRangeMiles:
+                    !Number.isNaN(parsedRange) && parsedRange > 0
+                      ? Math.round(parsedRange * 10) / 10
+                      : site.estimatedRangeMiles ?? null,
                   accessStatus: isRxOnly ? 'rx-only' : 'open',
                   notes: notes.trim() || site.notes,
                 });

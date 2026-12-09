@@ -589,6 +589,15 @@ export default function App() {
           ? calculateLosEstimate(distanceMiles, r.elevationFt, userElevationFt)
           : null;
 
+      const hasEstimatedRange =
+        typeof r.estimatedRangeMiles === 'number' &&
+        Number.isFinite(r.estimatedRangeMiles) &&
+        r.estimatedRangeMiles > 0;
+      const isWithinEstimatedRange =
+        hasEstimatedRange && distanceMiles !== null
+          ? distanceMiles <= r.estimatedRangeMiles!
+          : null;
+
       const isInRange = isSiteInRange(
         {
           isMobileChannel: r.isMobileChannel,
@@ -596,6 +605,7 @@ export default function App() {
           hasCoordinates: hasCoords,
           distanceMiles,
           los,
+          estimatedRangeMiles: r.estimatedRangeMiles,
         },
         isValidGmrs462Freq(r.outputFreq),
         maxRangeMiles
@@ -611,6 +621,7 @@ export default function App() {
         bankChannelNumber: chSpec?.bankChannel ?? null,
         isStandardPair: isStandardPairRepeater(r),
         los,
+        isWithinEstimatedRange,
         isInRange,
       };
     });
@@ -837,6 +848,8 @@ export default function App() {
           elevationFt: preferIncomingGps
             ? incoming.elevationFt ?? existing.elevationFt
             : existing.elevationFt,
+          estimatedRangeMiles:
+            incoming.estimatedRangeMiles ?? existing.estimatedRangeMiles ?? null,
           hasCoordinates: preferIncomingGps ? true : existing.hasCoordinates,
           coordsAutoMatched: preferIncomingGps
             ? Boolean(incoming.coordsAutoMatched)
@@ -958,6 +971,7 @@ export default function App() {
         latitude: submission.latitude,
         longitude: submission.longitude,
         elevationFt: submission.elevationFt,
+        estimatedRangeMiles: submission.estimatedRangeMiles ?? null,
         hasCoordinates: hasCoords,
         isMobileChannel: false,
         isRxOnly: submission.accessStatus === 'rx-only',
@@ -1039,6 +1053,7 @@ export default function App() {
       latitude: update.latitude,
       longitude: update.longitude,
       elevationFt: update.elevationFt,
+      estimatedRangeMiles: update.estimatedRangeMiles,
       hasCoordinates: hasCoords,
       isMobileChannel: hasCoords ? false : Boolean(r.isMobileChannel),
       isRxOnly: update.isRxOnly,
@@ -1059,6 +1074,32 @@ export default function App() {
     } else {
       const communityMatch = communityRepeaters.find((r) => r.id === update.id);
       updated = communityMatch ? [...repeaters, applyUpdate(communityMatch)] : repeaters;
+    }
+
+    setRepeaters(updated);
+    await saveRepeaters(updated);
+  };
+
+  const handleUpdateEstimatedRange = async (siteId: string, rangeMiles: number | null) => {
+    const normalizedRange =
+      typeof rangeMiles === 'number' &&
+      Number.isFinite(rangeMiles) &&
+      rangeMiles > 0 &&
+      rangeMiles <= 250
+        ? Math.round(rangeMiles * 10) / 10
+        : null;
+
+    const existsLocally = repeaters.some((r) => r.id === siteId);
+    let updated: Repeater[];
+    if (existsLocally) {
+      updated = repeaters.map((r) =>
+        r.id === siteId ? { ...r, estimatedRangeMiles: normalizedRange } : r
+      );
+    } else {
+      const communityMatch = communityRepeaters.find((r) => r.id === siteId);
+      updated = communityMatch
+        ? [...repeaters, { ...communityMatch, estimatedRangeMiles: normalizedRange }]
+        : repeaters;
     }
 
     setRepeaters(updated);
@@ -1313,6 +1354,7 @@ export default function App() {
             channelLabelMode={channelLabelMode}
             onOpenOfflineShare={(grp) => setSharingGroup(grp)}
             onEditSiteGps={(site) => setEditingSite(site)}
+            onUpdateEstimatedRange={handleUpdateEstimatedRange}
             onExplainTerm={setActiveGlossaryTerm}
           />
         ) : groupedSetups.length > 0 ? (
@@ -1338,6 +1380,7 @@ export default function App() {
                   }
                   onOpenOfflineShare={(grp) => setSharingGroup(grp)}
                   onEditSiteGps={(site) => setEditingSite(site)}
+                  onUpdateEstimatedRange={handleUpdateEstimatedRange}
                   onToggleMobileChannel={handleToggleMobileChannel}
                   onDeleteImported={handleDeleteImported}
                   onExplainTerm={setActiveGlossaryTerm}

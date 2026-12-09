@@ -279,6 +279,15 @@ export function parseRepeaterCsv(csvText: string): CsvParseResult {
   const idxLat = col('Latitude', 'Lat');
   const idxLon = col('Longitude', 'Lon', 'Long', 'Lng');
   const idxElev = col('Elevation', 'ElevationFt', 'Elev', 'Altitude');
+  const idxRange = col(
+    'Range',
+    'Est Range',
+    'Estimated Range',
+    'Range (mi)',
+    'RangeMiles',
+    'EstimatedRangeMiles',
+    'Coverage Radius'
+  );
   const idxAccess = col('Access', 'Use', 'Status', 'Open');
   const idxComment = col('Comment', 'Notes', 'Description', 'Coverage');
 
@@ -481,6 +490,13 @@ export function parseRepeaterCsv(csvText: string): CsvParseResult {
       blankDuplexIds.push(rowId);
     }
 
+    const rawRangeVal = idxRange !== -1 ? get(idxRange).replace(/[~a-z\s,]/gi, '') : '';
+    const parsedRange = rawRangeVal ? Number.parseFloat(rawRangeVal) : Number.NaN;
+    const estimatedRangeMiles =
+      !Number.isNaN(parsedRange) && parsedRange > 0 && parsedRange <= 250
+        ? Math.round(parsedRange * 10) / 10
+        : null;
+
     repeaters.push({
       id: rowId,
       callsign,
@@ -496,6 +512,7 @@ export function parseRepeaterCsv(csvText: string): CsvParseResult {
       latitude,
       longitude,
       elevationFt,
+      estimatedRangeMiles,
       hasCoordinates: latitude !== null && longitude !== null,
       isMobileChannel,
       isRxOnly,
