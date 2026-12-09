@@ -7,11 +7,14 @@ import {
   ChevronUp,
   Compass,
   HelpCircle,
+  Loader2,
   Lock,
   MapPin,
   MapPinOff,
   Navigation,
   Pencil,
+  Power,
+  PowerOff,
   Radar,
   Radio,
   RadioTower,
@@ -56,10 +59,16 @@ interface TrailRepeaterCardProps {
   channelLabelMode: ChannelLabelMode;
   rigActivityMode: RigActivityMode;
   isNearest?: boolean;
+  isAdmin?: boolean;
   onOpenOfflineShare: (group: ChannelSetupGroup) => void;
   onEditSiteGps: (site: Repeater) => void;
   onToggleMobileChannel: (id: string, isMobile: boolean) => void;
   onUpdateEstimatedRange: (siteId: string, rangeMiles: number | null) => Promise<void>;
+  onSetSiteInactive?: (
+    site: Repeater,
+    isInactive: boolean,
+    reason?: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   onDeleteImported?: (id: string) => void;
   onExplainTerm: (termId: GmrsTermId) => void;
 }
@@ -69,9 +78,15 @@ interface CompactSiteRowProps {
   isFirst: boolean;
   groupAllMissingGps: boolean;
   mutedOutOfRange?: boolean;
+  isAdmin?: boolean;
   onEditSiteGps: (site: Repeater) => void;
   onToggleMobileChannel: (id: string, isMobile: boolean) => void;
   onUpdateEstimatedRange: (siteId: string, rangeMiles: number | null) => Promise<void>;
+  onSetSiteInactive?: (
+    site: Repeater,
+    isInactive: boolean,
+    reason?: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   onDeleteImported?: (id: string) => void;
   onExplainTerm: (termId: GmrsTermId) => void;
 }
@@ -81,13 +96,19 @@ const CompactSiteRow: React.FC<CompactSiteRowProps> = ({
   isFirst,
   groupAllMissingGps,
   mutedOutOfRange = false,
+  isAdmin = false,
   onEditSiteGps,
   onToggleMobileChannel,
   onUpdateEstimatedRange,
+  onSetSiteInactive,
   onDeleteImported,
   onExplainTerm,
 }) => {
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [confirmDeactivate, setConfirmDeactivate] = useState(false);
+  const [deactivateReason, setDeactivateReason] = useState('');
+  const [inactiveBusy, setInactiveBusy] = useState(false);
+  const [inactiveError, setInactiveError] = useState<string | null>(null);
 
   const savedRange =
     typeof site.estimatedRangeMiles === 'number' &&
@@ -187,9 +208,24 @@ const CompactSiteRow: React.FC<CompactSiteRowProps> = ({
         {/* Row 1: Site Name + My Radio CH # badge + TX/RX or RX Only badge */}
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
-            <h4 className="text-sm sm:text-[15px] font-bold text-slate-950 dark:text-slate-50 truncate">
+            <h4
+              className={`text-sm sm:text-[15px] font-bold truncate ${
+                site.isInactive
+                  ? 'text-slate-500 line-through dark:text-slate-400'
+                  : 'text-slate-950 dark:text-slate-50'
+              }`}
+            >
               {site.siteName}
             </h4>
+            {site.isInactive && (
+              <span
+                title={site.inactiveReason || 'Marked inactive by admin'}
+                className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-300 bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-300"
+              >
+                <PowerOff className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                <span>Inactive</span>
+              </span>
+            )}
             {site.access === 'Closed' && (
               <span
                 title="Closed / Private Repeater"
@@ -520,6 +556,13 @@ const CompactSiteRow: React.FC<CompactSiteRowProps> = ({
               </div>
             )}
 
+            {site.isInactive && site.inactiveReason && (
+              <p className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 dark:border-slate-700 dark:bg-[#14181F] dark:text-slate-300">
+                <strong className="text-slate-900 dark:text-slate-100">Inactive note:</strong>{' '}
+                {site.inactiveReason}
+              </p>
+            )}
+
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
               <span>
                 GPS:{' '}
@@ -573,6 +616,47 @@ const CompactSiteRow: React.FC<CompactSiteRowProps> = ({
               )
             )}
 
+            {isAdmin && onSetSiteInactive && (
+              site.isInactive ? (
+                <button
+                  type="button"
+                  disabled={inactiveBusy}
+                  onClick={async () => {
+                    setInactiveBusy(true);
+                    setInactiveError(null);
+                    try {
+                      const res = await onSetSiteInactive(site, false);
+                      if (!res.ok) {
+                        setInactiveError(res.error || 'Could not reactivate repeater.');
+                      }
+                    } finally {
+                      setInactiveBusy(false);
+                    }
+                  }}
+                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-emerald-500/60 bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-60 whitespace-nowrap cursor-pointer"
+                >
+                  {inactiveBusy ? (
+                    <Loader2 className="h-3 w-3 shrink-0 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Power className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  )}
+                  <span>Reactivate</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmDeactivate((prev) => !prev);
+                    setInactiveError(null);
+                  }}
+                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1 text-[11px] font-bold text-indigo-900 hover:bg-indigo-100 dark:border-indigo-500/40 dark:bg-indigo-950/40 dark:text-indigo-200 dark:hover:bg-indigo-950/65 whitespace-nowrap cursor-pointer"
+                >
+                  <PowerOff className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  <span>Mark Inactive</span>
+                </button>
+              )
+            )}
+
             {site.source === 'imported' && onDeleteImported && (
               <button
                 type="button"
@@ -584,6 +668,107 @@ const CompactSiteRow: React.FC<CompactSiteRowProps> = ({
               </button>
             )}
           </div>
+
+          {isAdmin && onSetSiteInactive && confirmDeactivate && !site.isInactive && (
+            <div className="space-y-2 rounded-lg border border-indigo-200 bg-indigo-50/70 p-2.5 dark:border-indigo-500/35 dark:bg-indigo-950/35">
+              <p className="text-[11px] font-semibold text-indigo-950 dark:text-indigo-200">
+                Hide this repeater for riders? You can reactivate it anytime.
+              </p>
+              <input
+                type="text"
+                maxLength={160}
+                value={deactivateReason}
+                onChange={(e) => setDeactivateReason(e.target.value)}
+                placeholder="Optional note (e.g. No longer on myGMRS / RepeaterBook)"
+                className="min-h-[34px] w-full rounded-md border border-indigo-300 bg-white px-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:border-indigo-500/40 dark:bg-[#14181F] dark:text-slate-100"
+              />
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={inactiveBusy}
+                  onClick={async () => {
+                    setInactiveBusy(true);
+                    setInactiveError(null);
+                    try {
+                      const res = await onSetSiteInactive(
+                        site,
+                        true,
+                        deactivateReason.trim() || 'No longer listed on myGMRS / RepeaterBook'
+                      );
+                      if (res.ok) {
+                        setConfirmDeactivate(false);
+                        setDeactivateReason('');
+                      } else {
+                        setInactiveError(res.error || 'Could not mark repeater inactive.');
+                      }
+                    } finally {
+                      setInactiveBusy(false);
+                    }
+                  }}
+                  className="inline-flex min-h-[32px] items-center gap-1 rounded-md bg-indigo-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-indigo-700 disabled:opacity-60 cursor-pointer"
+                >
+                  {inactiveBusy ? (
+                    <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <PowerOff className="h-3 w-3" aria-hidden="true" />
+                  )}
+                  <span>Confirm Inactive</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmDeactivate(false);
+                    setInactiveError(null);
+                  }}
+                  className="min-h-[32px] rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#1B212C] dark:text-slate-300 cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
+          {inactiveError && (
+            <p
+              role="alert"
+              className="rounded-md border border-red-300 bg-red-50 px-2.5 py-1.5 text-[11px] font-semibold text-red-800 dark:border-red-500/40 dark:bg-red-950/40 dark:text-red-300"
+            >
+              {inactiveError}
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* Quick Admin Reactivate Bar right on inactive rows so no extra tap is needed */}
+      {isAdmin && onSetSiteInactive && site.isInactive && !detailsOpen && (
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 dark:border-slate-700/80 dark:bg-[#0E1116]">
+          <span className="text-[11px] text-slate-600 dark:text-slate-400 truncate">
+            {site.inactiveReason || 'Hidden from riders (Inactive)'}
+          </span>
+          <button
+            type="button"
+            disabled={inactiveBusy}
+            onClick={async () => {
+              setInactiveBusy(true);
+              setInactiveError(null);
+              try {
+                const res = await onSetSiteInactive(site, false);
+                if (!res.ok) {
+                  setInactiveError(res.error || 'Could not reactivate repeater.');
+                }
+              } finally {
+                setInactiveBusy(false);
+              }
+            }}
+            className="inline-flex min-h-[28px] items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-60 whitespace-nowrap cursor-pointer"
+          >
+            {inactiveBusy ? (
+              <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+            ) : (
+              <Power className="h-3 w-3" aria-hidden="true" />
+            )}
+            <span>Reactivate</span>
+          </button>
         </div>
       )}
     </li>
@@ -595,10 +780,12 @@ export const TrailRepeaterCard: React.FC<TrailRepeaterCardProps> = ({
   channelLabelMode,
   rigActivityMode,
   isNearest = false,
+  isAdmin = false,
   onOpenOfflineShare,
   onEditSiteGps,
   onToggleMobileChannel,
   onUpdateEstimatedRange,
+  onSetSiteInactive,
   onDeleteImported,
   onExplainTerm,
 }) => {
@@ -932,9 +1119,11 @@ export const TrailRepeaterCard: React.FC<TrailRepeaterCardProps> = ({
                   site={site}
                   isFirst={idx === 0}
                   groupAllMissingGps={group.allMissingGps}
+                  isAdmin={isAdmin}
                   onEditSiteGps={onEditSiteGps}
                   onToggleMobileChannel={onToggleMobileChannel}
                   onUpdateEstimatedRange={onUpdateEstimatedRange}
+                  onSetSiteInactive={onSetSiteInactive}
                   onDeleteImported={onDeleteImported}
                   onExplainTerm={onExplainTerm}
                 />
@@ -975,9 +1164,11 @@ export const TrailRepeaterCard: React.FC<TrailRepeaterCardProps> = ({
                         isFirst={idx === 0}
                         groupAllMissingGps={false}
                         mutedOutOfRange
+                        isAdmin={isAdmin}
                         onEditSiteGps={onEditSiteGps}
                         onToggleMobileChannel={onToggleMobileChannel}
                         onUpdateEstimatedRange={onUpdateEstimatedRange}
+                        onSetSiteInactive={onSetSiteInactive}
                         onDeleteImported={onDeleteImported}
                         onExplainTerm={onExplainTerm}
                       />

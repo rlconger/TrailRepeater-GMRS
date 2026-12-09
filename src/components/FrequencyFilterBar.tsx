@@ -41,6 +41,10 @@ interface FrequencyFilterBarProps {
   visibleGroupCount: number;
   visibleSiteCount: number;
   onClearFilters: () => void;
+  isAdmin?: boolean;
+  showInactive?: boolean;
+  onToggleShowInactive?: () => void;
+  inactiveCount?: number;
 }
 
 export const FrequencyFilterBar: React.FC<FrequencyFilterBarProps> = ({
@@ -69,6 +73,10 @@ export const FrequencyFilterBar: React.FC<FrequencyFilterBarProps> = ({
   visibleGroupCount,
   visibleSiteCount,
   onClearFilters,
+  isAdmin = false,
+  showInactive = false,
+  onToggleShowInactive,
+  inactiveCount = 0,
 }) => {
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
 
@@ -215,6 +223,30 @@ export const FrequencyFilterBar: React.FC<FrequencyFilterBarProps> = ({
             >
               <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>Needs GPS ({missingGpsCount})</span>
+            </button>
+          )}
+
+          {isAdmin && onToggleShowInactive && (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={showInactive}
+              onClick={onToggleShowInactive}
+              title="Admin: show inactive repeaters so you can review or reactivate them"
+              className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-indigo-500 ${
+                showInactive
+                  ? 'border-indigo-600 bg-indigo-600 text-white dark:border-indigo-400 dark:bg-indigo-500 dark:text-slate-950'
+                  : 'border-indigo-300 bg-indigo-50 text-indigo-900 hover:bg-indigo-100 dark:border-indigo-500/45 dark:bg-indigo-950/40 dark:text-indigo-200 dark:hover:bg-indigo-950/60'
+              }`}
+            >
+              {showInactive ? (
+                <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              ) : (
+                <EyeOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              )}
+              <span>
+                {showInactive ? 'Showing Inactive' : 'Inactive'} ({inactiveCount})
+              </span>
             </button>
           )}
         </div>

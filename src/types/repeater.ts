@@ -43,6 +43,9 @@ export interface Repeater {
   memoryChannel?: number; // Exact CHIRP programmed memory slot (e.g. 106)
   coordsAutoMatched?: boolean; // True when coordinates came from corridor dictionary
   estimatedRangeMiles?: number | null; // Optional user/known estimated coverage radius in miles (e.g. 10 or 34.8)
+  isInactive?: boolean; // Admin-marked inactive (hidden from riders until reactivated)
+  inactiveReason?: string | null; // Optional admin note (e.g. "Removed from myGMRS / RepeaterBook")
+  inactiveUpdatedAt?: string | null;
 }
 
 export interface LocationPreset {

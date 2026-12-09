@@ -64,7 +64,22 @@ import {
   saveSubmittedHistory,
   verifyExistingRepeater,
 } from './utils/communityService';
-import { startRepeaterCheckSync, syncRepeaterChecksNow } from './utils/repeaterChecks';
+import {
+  type AdminSession,
+  type InactiveOverrideMap,
+  fetchInactiveOverridesFromSupabase,
+  loadCachedInactiveOverrides,
+  resolveRepeaterInactiveInfo,
+  saveCachedInactiveOverrides,
+  setSharedRepeaterInactiveStatus,
+  signInAdmin,
+  signOutAdmin,
+} from './utils/adminStatus';
+import {
+  getRepeaterCheckKey,
+  startRepeaterCheckSync,
+  syncRepeaterChecksNow,
+} from './utils/repeaterChecks';
 import {
   calculateBearingDegrees,
   calculateDistanceMiles,
@@ -194,6 +209,12 @@ export default function App() {
   const [localVerificationCounts, setLocalVerificationCounts] = useState<Record<string, number>>(
     () => loadLocalVerificationCounts()
   );
+  const [adminSession, setAdminSession] = useState<AdminSession | null>(null);
+  const [showInactive, setShowInactive] = useState(false);
+  const [sharedInactiveOverrides, setSharedInactiveOverrides] = useState<InactiveOverrideMap>(() =>
+    loadCachedInactiveOverrides()
+  );
+  const isAdmin = adminSession !== null;
 
   const pendingSubmissionsRef = useRef<CommunitySubmission[]>(pendingSubmissions);
   const isFlushingOutboxRef = useRef(false);
@@ -240,13 +261,15 @@ export default function App() {
     const activeHandle = handleOverride ?? contributorHandle;
     setLeaderboardLoading(true);
     try {
-      const [repeatersRes, leaderboardRes] = await Promise.all([
+      const [repeatersRes, leaderboardRes, inactiveRes] = await Promise.all([
         fetchCommunityRepeatersFromSupabase(),
         fetchContributorLeaderboardFromSupabase(activeHandle),
+        fetchInactiveOverridesFromSupabase(),
       ]);
       setCommunityRepeaters(repeatersRes.repeaters);
       setLeaderboardEntries(leaderboardRes.entries);
       setLeaderboardFromCache(leaderboardRes.fromCache);
+      setSharedInactiveOverrides(inactiveRes.map);
     } finally {
       setLeaderboardLoading(false);
     }
@@ -611,6 +634,8 @@ export default function App() {
         maxRangeMiles
       );
 
+      const inactiveInfo = resolveRepeaterInactiveInfo(r, sharedInactiveOverrides);
+
       return {
         ...r,
         hasCoordinates: hasCoords,
@@ -623,9 +648,12 @@ export default function App() {
         los,
         isWithinEstimatedRange,
         isInRange,
+        isInactive: inactiveInfo.isInactive,
+        inactiveReason: inactiveInfo.inactiveReason,
+        inactiveUpdatedAt: inactiveInfo.inactiveUpdatedAt,
       };
     });
-  }, [allMergedRepeaters, userCoords, userElevationFt, maxRangeMiles]);
+  }, [allMergedRepeaters, userCoords, userElevationFt, maxRangeMiles, sharedInactiveOverrides]);
 
   const availableTones = useMemo(() => {
     const toneSet = new Set<string>();
@@ -646,37 +674,51 @@ export default function App() {
     });
   }, [allMergedRepeaters]);
 
-  const closedCount = useMemo(
-    () => enrichedRepeaters.filter((r) => r.access === 'Closed').length,
+  const inactiveCount = useMemo(
+    () => enrichedRepeaters.filter((r) => Boolean(r.isInactive)).length,
     [enrichedRepeaters]
+  );
+
+  // Regular riders never see inactive repeaters; admins can toggle them on to review or reactivate.
+  const activeOrVisibleRepeaters = useMemo(
+    () =>
+      isAdmin && showInactive
+        ? enrichedRepeaters
+        : enrichedRepeaters.filter((r) => !r.isInactive),
+    [enrichedRepeaters, isAdmin, showInactive]
+  );
+
+  const closedCount = useMemo(
+    () => activeOrVisibleRepeaters.filter((r) => r.access === 'Closed').length,
+    [activeOrVisibleRepeaters]
   );
 
   const missingGpsCount = useMemo(
     () =>
-      enrichedRepeaters.filter(
+      activeOrVisibleRepeaters.filter(
         (r) =>
           (showClosed || r.access !== 'Closed') &&
           !r.hasCoordinates &&
           !r.isMobileChannel &&
           !(Boolean(r.isRxOnly) && !isValidGmrs462Freq(r.outputFreq))
       ).length,
-    [enrichedRepeaters, showClosed]
+    [activeOrVisibleRepeaters, showClosed]
   );
 
   const mobileChannelCount = useMemo(
     () =>
-      enrichedRepeaters.filter(
+      activeOrVisibleRepeaters.filter(
         (r) => (showClosed || r.access !== 'Closed') && Boolean(r.isMobileChannel)
       ).length,
-    [enrichedRepeaters, showClosed]
+    [activeOrVisibleRepeaters, showClosed]
   );
 
   const rxOnlyCount = useMemo(
     () =>
-      enrichedRepeaters.filter(
+      activeOrVisibleRepeaters.filter(
         (r) => (showClosed || r.access !== 'Closed') && Boolean(r.isRxOnly)
       ).length,
-    [enrichedRepeaters, showClosed]
+    [activeOrVisibleRepeaters, showClosed]
   );
 
   useEffect(() => {
@@ -688,7 +730,7 @@ export default function App() {
   // Filter sites first, then merge/deduplicate into Unified Channel Setup Cards
   const filteredRepeaters = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return enrichedRepeaters.filter((r) => {
+    return activeOrVisibleRepeaters.filter((r) => {
       if (!showClosed && r.access === 'Closed') return false;
       if (
         needsGpsOnly &&
@@ -724,14 +766,15 @@ export default function App() {
             : '';
         const mobileStr = r.isMobileChannel ? 'mobile trail simplex' : 'repeater';
         const rxStr = r.isRxOnly ? 'rx only listen monitor' : 'tx rx two-way';
-        const hay = `${r.siteName} ${r.callsign} ${r.region} ${r.notes} ${r.outputFreq.toFixed(4)} ${normalizeToneFilterKey(r.txTone, r.txToneType)} ${normalizeToneFilterKey(r.rxTone, r.rxToneType)} ${memStr} ${mobileStr} ${rxStr}`.toLowerCase();
+        const inactiveStr = r.isInactive ? `inactive offline ${r.inactiveReason ?? ''}` : '';
+        const hay = `${r.siteName} ${r.callsign} ${r.region} ${r.notes} ${r.outputFreq.toFixed(4)} ${normalizeToneFilterKey(r.txTone, r.txToneType)} ${normalizeToneFilterKey(r.rxTone, r.rxToneType)} ${memStr} ${mobileStr} ${rxStr} ${inactiveStr}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
 
       return true;
     });
   }, [
-    enrichedRepeaters,
+    activeOrVisibleRepeaters,
     showClosed,
     needsGpsOnly,
     hideRxOnly,
@@ -748,7 +791,8 @@ export default function App() {
 
   // When "In Range Only" is active (and not inspecting missing-GPS sites), show only in-range
   // sites on each card, tucking any out-of-range sites sharing that setup into `outOfRangeSites`,
-  // and hiding cards that have zero sites in range.
+  // and hiding cards that have zero sites in range. When an admin enables Show Inactive, always
+  // surface inactive repeaters so they can be reviewed or reactivated from anywhere.
   const groupedSetups = useMemo(() => {
     if (!inRangeOnly || needsGpsOnly) {
       return allGroupedSetups.map((g) => ({ ...g, outOfRangeSites: [] }));
@@ -756,8 +800,10 @@ export default function App() {
 
     const visible: ChannelSetupGroup[] = [];
     for (const g of allGroupedSetups) {
-      const inRangeSites = g.sites.filter((s) => Boolean(s.isInRange));
-      const outOfRangeSites = g.sites.filter((s) => !s.isInRange);
+      const shouldShowSite = (s: RepeaterWithDistance) =>
+        Boolean(s.isInRange) || (isAdmin && showInactive && Boolean(s.isInactive));
+      const inRangeSites = g.sites.filter(shouldShowSite);
+      const outOfRangeSites = g.sites.filter((s) => !shouldShowSite(s));
       if (inRangeSites.length === 0) continue;
 
       const knownDistances = inRangeSites
@@ -788,7 +834,7 @@ export default function App() {
       });
     }
     return visible;
-  }, [allGroupedSetups, inRangeOnly, needsGpsOnly]);
+  }, [allGroupedSetups, inRangeOnly, needsGpsOnly, isAdmin, showInactive]);
 
   const displayedRepeaters = useMemo(
     () => groupedSetups.flatMap((g) => g.sites),
@@ -796,20 +842,21 @@ export default function App() {
   );
 
   const totalSetupCount = useMemo(
-    () => groupRepeatersByChannelSetup(enrichedRepeaters).length,
-    [enrichedRepeaters]
+    () => groupRepeatersByChannelSetup(activeOrVisibleRepeaters).length,
+    [activeOrVisibleRepeaters]
   );
 
   const nearestKnownRepeater = useMemo(() => {
     let best: RepeaterWithDistance | null = null;
-    for (const r of enrichedRepeaters) {
+    for (const r of activeOrVisibleRepeaters) {
+      if (r.isInactive) continue;
       if (!r.hasCoordinates || r.distanceMiles === null || !r.cardinal) continue;
       if (best === null || r.distanceMiles < best.distanceMiles!) {
         best = r;
       }
     }
     return best;
-  }, [enrichedRepeaters]);
+  }, [activeOrVisibleRepeaters]);
 
   const handleImportMerge = async (imported: Repeater[]) => {
     const next = [...repeaters];
@@ -1133,6 +1180,100 @@ export default function App() {
     await saveRepeaters(updated);
   };
 
+  const handleAdminSignIn = async (
+    email: string,
+    password: string
+  ): Promise<{ ok: true } | { ok: false; error: string }> => {
+    const res = await signInAdmin(email, password);
+    if (!res.ok) {
+      return { ok: false, error: res.error };
+    }
+    setAdminSession(res.session);
+    const inactiveRes = await fetchInactiveOverridesFromSupabase();
+    setSharedInactiveOverrides(inactiveRes.map);
+    setSyncBannerMessage(`Admin mode active (${res.session.email})`);
+    window.setTimeout(() => setSyncBannerMessage(null), 5000);
+    return { ok: true };
+  };
+
+  const handleAdminSignOut = async () => {
+    await signOutAdmin();
+    setAdminSession(null);
+    setShowInactive(false);
+  };
+
+  const handleSetSiteInactive = async (
+    site: Repeater,
+    nextInactive: boolean,
+    reason?: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!adminSession) {
+      return { ok: false, error: 'Admin sign-in required.' };
+    }
+
+    const cleanReason = reason?.trim() ? reason.trim().slice(0, 160) : null;
+    const nowIso = new Date().toISOString();
+    const sharedKey = getRepeaterCheckKey(site);
+
+    if (sharedKey) {
+      const res = await setSharedRepeaterInactiveStatus(site, nextInactive, cleanReason ?? undefined);
+      if (!res.ok) {
+        return { ok: false, error: res.error };
+      }
+
+      setSharedInactiveOverrides((prev) => {
+        const next = { ...prev };
+        if (nextInactive) {
+          next[res.key] = {
+            key: res.key,
+            reason: cleanReason,
+            updatedAt: nowIso,
+          };
+        } else {
+          delete next[res.key];
+        }
+        saveCachedInactiveOverrides(next);
+        return next;
+      });
+
+      if (repeaters.some((r) => r.id === site.id)) {
+        const updatedLocal = repeaters.map((r) =>
+          r.id === site.id
+            ? {
+                ...r,
+                isInactive: nextInactive,
+                inactiveReason: nextInactive ? cleanReason : null,
+                inactiveUpdatedAt: nowIso,
+              }
+            : r
+        );
+        setRepeaters(updatedLocal);
+        await saveRepeaters(updatedLocal);
+      }
+    } else {
+      const updatedLocal = repeaters.map((r) =>
+        r.id === site.id
+          ? {
+              ...r,
+              isInactive: nextInactive,
+              inactiveReason: nextInactive ? cleanReason : null,
+              inactiveUpdatedAt: nowIso,
+            }
+          : r
+      );
+      setRepeaters(updatedLocal);
+      await saveRepeaters(updatedLocal);
+    }
+
+    setSyncBannerMessage(
+      nextInactive
+        ? `Marked "${site.siteName}" inactive`
+        : `Reactivated "${site.siteName}"`
+    );
+    window.setTimeout(() => setSyncBannerMessage(null), 5000);
+    return { ok: true };
+  };
+
   const dynamicHeading =
     activeView === 'weather'
       ? 'NOAA Weather Radio'
@@ -1320,6 +1461,10 @@ export default function App() {
             mobileChannelCount={mobileChannelCount}
             visibleGroupCount={groupedSetups.length}
             visibleSiteCount={displayedRepeaters.length}
+            isAdmin={isAdmin}
+            showInactive={showInactive}
+            onToggleShowInactive={() => setShowInactive((prev) => !prev)}
+            inactiveCount={inactiveCount}
             onClearFilters={() => {
               setSelectedChannelKey('all');
               setSelectedTone('all');
@@ -1384,6 +1529,8 @@ export default function App() {
                   onToggleMobileChannel={handleToggleMobileChannel}
                   onDeleteImported={handleDeleteImported}
                   onExplainTerm={setActiveGlossaryTerm}
+                  isAdmin={isAdmin}
+                  onSetSiteInactive={handleSetSiteInactive}
                 />
               ))}
             </section>
@@ -1556,6 +1703,12 @@ export default function App() {
         onRestoreRecentlyDeleted={handleRestoreRecentlyDeleted}
         onMergeDatabase={handleImportMerge}
         onReplaceDatabase={handleImportReplace}
+        adminSession={adminSession}
+        inactiveCount={inactiveCount}
+        showInactive={showInactive}
+        onToggleShowInactive={() => setShowInactive((prev) => !prev)}
+        onAdminSignIn={handleAdminSignIn}
+        onAdminSignOut={handleAdminSignOut}
       />
 
       <CsvImportModal

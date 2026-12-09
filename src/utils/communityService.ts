@@ -620,6 +620,9 @@ export function mergeCommunityRepeaters(
             : existing.elevationFt,
         estimatedRangeMiles:
           existing.estimatedRangeMiles ?? incoming.estimatedRangeMiles ?? null,
+        isInactive: existing.isInactive ?? incoming.isInactive,
+        inactiveReason: existing.inactiveReason ?? incoming.inactiveReason,
+        inactiveUpdatedAt: existing.inactiveUpdatedAt ?? incoming.inactiveUpdatedAt,
         hasCoordinates: existing.hasCoordinates || incoming.hasCoordinates,
         coordsAutoMatched:
           !existing.hasCoordinates && incoming.hasCoordinates ? false : existing.coordsAutoMatched,
