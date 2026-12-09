@@ -64,6 +64,7 @@ import {
   saveSubmittedHistory,
   verifyExistingRepeater,
 } from './utils/communityService';
+import { startRepeaterCheckSync, syncRepeaterChecksNow } from './utils/repeaterChecks';
 import {
   calculateBearingDegrees,
   calculateDistanceMiles,
@@ -218,6 +219,12 @@ export default function App() {
     getOrCreateContributorDeviceId();
   }, []);
 
+  // Upload queued "Worked" / "Not working" taps and download riders' reports
+  // (on open, when signal returns, and every few minutes).
+  useEffect(() => {
+    startRepeaterCheckSync();
+  }, []);
+
   // Re-highlight current user row whenever contributor handle changes
   useEffect(() => {
     const cleaned = contributorHandle.trim().toLowerCase();
@@ -246,6 +253,8 @@ export default function App() {
   }, [contributorHandle]);
 
   const flushOfflineOutbox = useCallback(async (): Promise<OutboxSyncResult> => {
+    // "Sync Now" also sends any queued Worked / Not working taps.
+    void syncRepeaterChecksNow();
     if (isFlushingOutboxRef.current) {
       return {
         syncedCount: 0,
