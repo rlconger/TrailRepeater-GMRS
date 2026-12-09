@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Crosshair, MapPin, Radio, Save, Send, Volume2, X } from 'lucide-react';
+import { Crosshair, Map as MapIcon, MapPin, Radio, Save, Send, Volume2, X } from 'lucide-react';
 import type { SubmissionDraftPrefill } from '../types/community';
-import type { Repeater } from '../types/repeater';
+import type { Repeater, UserCoordinates } from '../types/repeater';
 import { formatToneDisplay } from '../utils/radioTranslator';
+import { MapPinPickerModal } from './MapPinPickerModal';
 
 export interface SiteGpsUpdate {
   id: string;
@@ -17,6 +18,7 @@ export interface SiteGpsUpdate {
 
 interface EditSiteGpsModalProps {
   site: Repeater | null;
+  userCoords?: UserCoordinates | null;
   onClose: () => void;
   onSave: (update: SiteGpsUpdate) => Promise<void>;
   onOpenCommunitySubmit?: (draft: SubmissionDraftPrefill) => void;
@@ -60,6 +62,7 @@ function parseCoordinatePair(input: string): { lat: number; lon: number } | null
 
 export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
   site,
+  userCoords,
   onClose,
   onSave,
   onOpenCommunitySubmit,
@@ -74,6 +77,7 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
   const [notes, setNotes] = useState('');
   const [isRxOnly, setIsRxOnly] = useState(false);
   const [locating, setLocating] = useState(false);
+  const [isMapPickerOpen, setIsMapPickerOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [gpsStatus, setGpsStatus] = useState<string | null>(null);
 
@@ -97,6 +101,7 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
     setError(null);
     setGpsStatus(null);
     setLocating(false);
+    setIsMapPickerOpen(false);
   }, [site]);
 
   if (!site) return null;
@@ -331,19 +336,33 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
             </div>
           </div>
 
-          {/* One-Tap Live Phone GPS Button */}
-          <button
-            type="button"
-            onClick={handleUseCurrentLocation}
-            disabled={locating}
-            className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl border border-amber-500/70 bg-amber-50 px-4 py-2.5 text-sm font-bold text-amber-950 transition-colors hover:bg-amber-100 dark:border-amber-500/50 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/25 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-500"
-          >
-            <Crosshair
-              className={`h-4 w-4 shrink-0 ${locating ? 'animate-spin' : ''}`}
-              aria-hidden="true"
-            />
-            <span>{locating ? 'Acquiring Satellite GPS...' : 'Use My Current Location'}</span>
-          </button>
+          {/* Quick Location Pickers: Live Phone GPS OR Drop a Pin on Map */}
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <button
+              type="button"
+              onClick={handleUseCurrentLocation}
+              disabled={locating}
+              className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl border border-amber-500/70 bg-amber-50 px-3.5 py-2 text-xs sm:text-sm font-bold text-amber-950 transition-colors hover:bg-amber-100 dark:border-amber-500/50 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/25 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-500"
+            >
+              <Crosshair
+                className={`h-4 w-4 shrink-0 ${locating ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              <span>{locating ? 'Acquiring GPS...' : 'Use My Location'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setError(null);
+                setIsMapPickerOpen(true);
+              }}
+              className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl border border-sky-500/70 bg-sky-50 px-3.5 py-2 text-xs sm:text-sm font-bold text-sky-950 transition-colors hover:bg-sky-100 dark:border-sky-500/50 dark:bg-sky-500/15 dark:text-sky-200 dark:hover:bg-sky-500/25 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-500"
+            >
+              <MapIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>Pick on Map</span>
+            </button>
+          </div>
 
           {gpsStatus && (
             <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
@@ -592,6 +611,40 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
           </div>
         </div>
       </form>
+
+      <MapPinPickerModal
+        isOpen={isMapPickerOpen}
+        siteLabel={site.siteName}
+        initialCoords={(() => {
+          const lat = Number.parseFloat(latStr.trim());
+          const lon = Number.parseFloat(lonStr.trim());
+          if (
+            !Number.isNaN(lat) &&
+            !Number.isNaN(lon) &&
+            Math.abs(lat) <= 90 &&
+            Math.abs(lon) <= 180
+          ) {
+            return { latitude: lat, longitude: lon };
+          }
+          return null;
+        })()}
+        userCoords={userCoords}
+        estimatedRangeMiles={(() => {
+          if (!rangeEnabled) return null;
+          const r = Number.parseFloat(rangeStr.trim().replace(/[~a-z\s,]/gi, ''));
+          return !Number.isNaN(r) && r > 0 ? r : null;
+        })()}
+        onConfirm={({ latitude, longitude }) => {
+          setLatStr(latitude.toFixed(5));
+          setLonStr(longitude.toFixed(5));
+          setQuickPaste(`${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
+          setError(null);
+          setGpsStatus(
+            `Pinned on map (${latitude.toFixed(5)}, ${longitude.toFixed(5)}). Save to apply.`
+          );
+        }}
+        onClose={() => setIsMapPickerOpen(false)}
+      />
     </div>
   );
 };

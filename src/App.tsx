@@ -1569,6 +1569,7 @@ export default function App() {
 
       <EditSiteGpsModal
         site={editingSite}
+        userCoords={userCoords}
         onClose={() => setEditingSite(null)}
         onSave={handleSaveSiteGps}
         onOpenCommunitySubmit={(draft) => setSubmissionDraft(draft)}
@@ -1578,6 +1579,7 @@ export default function App() {
         isOpen={submissionDraft !== null}
         prefill={submissionDraft}
         existingRepeaters={allKnownRepeatersForDuplicateCheck}
+        userCoords={userCoords}
         contributorHandle={contributorHandle}
         onSaveContributorHandle={handleSaveContributorHandle}
         pendingSubmissionCount={pendingSubmissions.length}

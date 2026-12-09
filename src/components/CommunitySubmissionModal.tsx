@@ -12,6 +12,7 @@ import {
   Loader2,
   Lock,
   Mail,
+  Map as MapIcon,
   PlusCircle,
   Radio,
   RadioTower,
@@ -30,7 +31,7 @@ import type {
   SubmissionDraftPrefill,
   VerifyRepeaterResult,
 } from '../types/community';
-import type { Repeater, ToneType } from '../types/repeater';
+import type { Repeater, ToneType, UserCoordinates } from '../types/repeater';
 import {
   buildGitHubIssueHref,
   buildSubmissionMailtoHref,
@@ -44,11 +45,13 @@ import {
   getPrivacyCode,
   GMRS_REPEATER_CHANNELS,
 } from '../utils/radioTranslator';
+import { MapPinPickerModal } from './MapPinPickerModal';
 
 interface CommunitySubmissionModalProps {
   isOpen: boolean;
   prefill: SubmissionDraftPrefill | null;
   existingRepeaters: Repeater[];
+  userCoords?: UserCoordinates | null;
   contributorHandle: string;
   onSaveContributorHandle: (handle: string) => void;
   pendingSubmissionCount: number;
@@ -157,6 +160,7 @@ export const CommunitySubmissionModal: React.FC<CommunitySubmissionModalProps> =
   isOpen,
   prefill,
   existingRepeaters,
+  userCoords,
   contributorHandle,
   onSaveContributorHandle,
   pendingSubmissionCount,
@@ -198,6 +202,7 @@ export const CommunitySubmissionModal: React.FC<CommunitySubmissionModalProps> =
 
   // UI & Async State
   const [locating, setLocating] = useState(false);
+  const [isMapPickerOpen, setIsMapPickerOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [savingPrivate, setSavingPrivate] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -281,6 +286,7 @@ export const CommunitySubmissionModal: React.FC<CommunitySubmissionModalProps> =
     setSavingPrivate(false);
     setCopiedPayload(false);
     setLocating(false);
+    setIsMapPickerOpen(false);
     setDuplicateMatch(null);
     setPendingDraftSubmission(null);
     setVerifyingExisting(false);
@@ -1472,18 +1478,32 @@ export const CommunitySubmissionModal: React.FC<CommunitySubmissionModalProps> =
                     <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
                       GPS Coordinates &amp; Elevation
                     </span>
-                    <button
-                      type="button"
-                      onClick={handleUseMyLocation}
-                      disabled={locating}
-                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-amber-700 disabled:opacity-60 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400 cursor-pointer"
-                    >
-                      <Crosshair
-                        className={`h-3.5 w-3.5 shrink-0 ${locating ? 'animate-spin' : ''}`}
-                        aria-hidden="true"
-                      />
-                      <span>{locating ? 'Getting GPS Fix...' : 'Use My Current GPS Location'}</span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleUseMyLocation}
+                        disabled={locating}
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-amber-600 px-2.5 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-amber-700 disabled:opacity-60 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400 cursor-pointer"
+                      >
+                        <Crosshair
+                          className={`h-3.5 w-3.5 shrink-0 ${locating ? 'animate-spin' : ''}`}
+                          aria-hidden="true"
+                        />
+                        <span>{locating ? 'Getting GPS...' : 'Use Current GPS'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setError(null);
+                          setIsMapPickerOpen(true);
+                        }}
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-sky-500/70 bg-sky-50 px-2.5 py-1.5 text-xs font-bold text-sky-950 hover:bg-sky-100 dark:border-sky-500/50 dark:bg-sky-500/15 dark:text-sky-200 dark:hover:bg-sky-500/25 cursor-pointer"
+                      >
+                        <MapIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>Pick on Map</span>
+                      </button>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-3 gap-2">
@@ -1683,6 +1703,36 @@ export const CommunitySubmissionModal: React.FC<CommunitySubmissionModalProps> =
           </form>
         )}
       </div>
+
+      <MapPinPickerModal
+        isOpen={isMapPickerOpen}
+        siteLabel={repeaterName.trim() || undefined}
+        initialCoords={(() => {
+          const lat = Number.parseFloat(latStr.trim());
+          const lon = Number.parseFloat(lonStr.trim());
+          if (
+            !Number.isNaN(lat) &&
+            !Number.isNaN(lon) &&
+            Math.abs(lat) <= 90 &&
+            Math.abs(lon) <= 180
+          ) {
+            return { latitude: lat, longitude: lon };
+          }
+          return null;
+        })()}
+        userCoords={userCoords}
+        estimatedRangeMiles={(() => {
+          if (!rangeEnabled) return null;
+          const r = Number.parseFloat(rangeStr.trim().replace(/[~a-z\s,]/gi, ''));
+          return !Number.isNaN(r) && r > 0 ? r : null;
+        })()}
+        onConfirm={({ latitude, longitude }) => {
+          setLatStr(latitude.toFixed(5));
+          setLonStr(longitude.toFixed(5));
+          setError(null);
+        }}
+        onClose={() => setIsMapPickerOpen(false)}
+      />
     </div>
   );
 };
