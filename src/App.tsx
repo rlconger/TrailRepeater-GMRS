@@ -1356,7 +1356,7 @@ export default function App() {
                 className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2 text-xs sm:text-sm font-bold text-slate-900 transition-colors hover:border-amber-400 hover:bg-amber-50 hover:text-amber-950 dark:border-slate-700 dark:bg-[#1B212C] dark:text-slate-100 dark:hover:border-amber-500/60 dark:hover:bg-[#222936] whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-500"
               >
                 <Plus className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
-                <span>Add Single Repeater</span>
+                <span>Add a Repeater</span>
               </button>
             </div>
           </div>
@@ -1461,7 +1461,7 @@ export default function App() {
                 </span>
                 <span className="inline-flex items-center gap-1 font-bold text-slate-950 dark:text-amber-400">
                   <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>Add Single Repeater</span>
+                  <span>Add a Repeater</span>
                 </span>
               </button>
             </div>
