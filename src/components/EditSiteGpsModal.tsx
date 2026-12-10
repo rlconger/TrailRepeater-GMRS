@@ -7,11 +7,12 @@ import {
   Radio,
   Save,
   Send,
+  ShieldCheck,
   Volume2,
   X,
 } from 'lucide-react';
 import type { SubmissionDraftPrefill } from '../types/community';
-import type { Repeater, UserCoordinates } from '../types/repeater';
+import type { AccessType, Repeater, ToneType, UserCoordinates } from '../types/repeater';
 import { fetchElevationFt } from '../utils/elevation';
 import {
   parseCoordinatePair,
@@ -19,10 +20,59 @@ import {
   parseLongitudeInput,
 } from '../utils/geo';
 import { formatToneDisplay } from '../utils/radioTranslator';
+import { getRepeaterCheckKey } from '../utils/repeaterChecks';
 import { MapPinPickerModal } from './MapPinPickerModal';
+
+const STANDARD_CTCSS_TONES: string[] = [
+  '67.0', '69.3', '71.9', '74.4', '77.0', '79.7', '82.5', '85.4', '88.5', '91.5',
+  '94.8', '97.4', '100.0', '103.5', '107.2', '110.9', '114.8', '118.8', '123.0', '127.3',
+  '131.8', '136.5', '141.3', '146.2', '151.4', '156.7', '159.8', '162.2', '165.5', '167.9',
+  '171.3', '173.8', '177.3', '179.9', '183.5', '186.2', '189.9', '192.8', '196.6', '199.5',
+  '203.5', '206.5', '210.7', '218.1', '225.7', '229.1', '233.6', '241.8', '250.3', '254.1',
+];
+
+function toneToSelectValue(tone: string, toneType: ToneType): { select: string; custom: string } {
+  if (toneType === 'CSQ' || !tone || tone.toLowerCase() === 'none' || tone.toLowerCase() === 'csq') {
+    return { select: 'CSQ', custom: '' };
+  }
+  if (toneType === 'DCS') {
+    return { select: 'DCS', custom: tone.replace(/^D/i, '').trim() };
+  }
+  const num = Number.parseFloat(tone);
+  const formatted = Number.isFinite(num) ? num.toFixed(1) : tone.trim();
+  if (STANDARD_CTCSS_TONES.includes(formatted)) {
+    return { select: formatted, custom: '' };
+  }
+  return { select: 'DCS', custom: tone.trim() };
+}
+
+function resolveToneChoice(
+  selectVal: string,
+  customVal: string
+): { tone: string; toneType: ToneType } | null {
+  if (selectVal === 'CSQ') {
+    return { tone: 'None', toneType: 'CSQ' };
+  }
+  if (selectVal === 'DCS') {
+    const cleaned = customVal.trim().toUpperCase();
+    if (!cleaned) return null;
+    if (/^\d{2,3}\.\d$/.test(cleaned)) {
+      return { tone: cleaned, toneType: 'CTCSS' };
+    }
+    return { tone: cleaned.replace(/^D/, ''), toneType: 'DCS' };
+  }
+  return { tone: selectVal, toneType: 'CTCSS' };
+}
 
 export interface SiteGpsUpdate {
   id: string;
+  siteName: string;
+  region: string;
+  txTone: string;
+  txToneType: ToneType;
+  rxTone: string;
+  rxToneType: ToneType;
+  access: AccessType;
   latitude: number | null;
   longitude: number | null;
   elevationFt: number | null;
@@ -30,23 +80,34 @@ export interface SiteGpsUpdate {
   callsign: string;
   notes: string;
   isRxOnly: boolean;
+  publishForAllRiders?: boolean;
 }
 
 interface EditSiteGpsModalProps {
   site: Repeater | null;
   userCoords?: UserCoordinates | null;
+  isAdmin?: boolean;
   onClose: () => void;
-  onSave: (update: SiteGpsUpdate) => Promise<void>;
+  onSave: (update: SiteGpsUpdate) => Promise<{ ok: true } | { ok: false; error: string } | void>;
   onOpenCommunitySubmit?: (draft: SubmissionDraftPrefill) => void;
 }
 
 export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
   site,
   userCoords,
+  isAdmin = false,
   onClose,
   onSave,
   onOpenCommunitySubmit,
 }) => {
+  const [siteName, setSiteName] = useState('');
+  const [region, setRegion] = useState('');
+  const [txSelect, setTxSelect] = useState('CSQ');
+  const [txCustom, setTxCustom] = useState('');
+  const [rxSelect, setRxSelect] = useState('CSQ');
+  const [rxCustom, setRxCustom] = useState('');
+  const [matchRxToTx, setMatchRxToTx] = useState(true);
+  const [access, setAccess] = useState<AccessType>('Open');
   const [quickPaste, setQuickPaste] = useState('');
   const [latStr, setLatStr] = useState('');
   const [lonStr, setLonStr] = useState('');
@@ -56,14 +117,28 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
   const [callsign, setCallsign] = useState('');
   const [notes, setNotes] = useState('');
   const [isRxOnly, setIsRxOnly] = useState(false);
+  const [publishLive, setPublishLive] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [locating, setLocating] = useState(false);
   const [fetchingElevation, setFetchingElevation] = useState(false);
   const [isMapPickerOpen, setIsMapPickerOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [gpsStatus, setGpsStatus] = useState<string | null>(null);
 
+  const canPublishLive = Boolean(site && isAdmin && getRepeaterCheckKey(site));
+
   useEffect(() => {
     if (!site) return;
+    setSiteName(site.siteName ?? '');
+    setRegion(site.region ?? '');
+    const txInit = toneToSelectValue(site.txTone, site.txToneType);
+    const rxInit = toneToSelectValue(site.rxTone, site.rxToneType);
+    setTxSelect(txInit.select);
+    setTxCustom(txInit.custom);
+    setRxSelect(rxInit.select);
+    setRxCustom(rxInit.custom);
+    setMatchRxToTx(txInit.select === rxInit.select && txInit.custom === rxInit.custom);
+    setAccess(site.access === 'Closed' ? 'Closed' : 'Open');
     setQuickPaste(
       site.latitude !== null && site.longitude !== null
         ? `${site.latitude.toFixed(5)}, ${site.longitude.toFixed(5)}`
@@ -79,12 +154,14 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
     setCallsign(site.callsign ?? '');
     setNotes(site.notes ?? '');
     setIsRxOnly(Boolean(site.isRxOnly));
+    setPublishLive(Boolean(isAdmin && getRepeaterCheckKey(site)));
+    setSaving(false);
     setError(null);
     setGpsStatus(null);
     setLocating(false);
     setFetchingElevation(false);
     setIsMapPickerOpen(false);
-  }, [site]);
+  }, [site, isAdmin]);
 
   if (!site) return null;
 
@@ -188,7 +265,28 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     setError(null);
+
+    const cleanedSiteName = siteName.trim();
+    if (!cleanedSiteName) {
+      setError('Repeater site name cannot be empty.');
+      return;
+    }
+
+    const txResolved = resolveToneChoice(txSelect, txCustom);
+    if (!txResolved) {
+      setError('Enter a valid TX DTCS code or select a CTCSS tone.');
+      return;
+    }
+
+    const rxResolved = matchRxToTx
+      ? txResolved
+      : resolveToneChoice(rxSelect, rxCustom);
+    if (!rxResolved) {
+      setError('Enter a valid RX DTCS code or select a CTCSS tone.');
+      return;
+    }
 
     const latClean = latStr.trim();
     const lonClean = lonStr.trim();
@@ -239,17 +337,35 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
       }
     }
 
-    await onSave({
-      id: site.id,
-      latitude,
-      longitude,
-      elevationFt,
-      estimatedRangeMiles,
-      callsign: callsign.trim().toUpperCase(),
-      notes: notes.trim(),
-      isRxOnly,
-    });
-    onClose();
+    setSaving(true);
+    try {
+      const result = await onSave({
+        id: site.id,
+        siteName: cleanedSiteName,
+        region: region.trim() || site.region,
+        txTone: txResolved.tone,
+        txToneType: txResolved.toneType,
+        rxTone: rxResolved.tone,
+        rxToneType: rxResolved.toneType,
+        access,
+        latitude,
+        longitude,
+        elevationFt,
+        estimatedRangeMiles,
+        callsign: callsign.trim().toUpperCase(),
+        notes: notes.trim(),
+        isRxOnly,
+        publishForAllRiders: canPublishLive && publishLive,
+      });
+
+      if (result && 'ok' in result && !result.ok) {
+        setError(result.error);
+        return;
+      }
+      onClose();
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -266,18 +382,29 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
         {/* Header */}
         <div className="flex items-center justify-between gap-4 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
           <div className="flex items-center gap-2.5 min-w-0">
-            <MapPin
-              className={`h-5 w-5 shrink-0 ${
-                isAdding ? 'text-red-600 dark:text-red-400' : 'text-amber-600 dark:text-amber-400'
-              }`}
-              aria-hidden="true"
-            />
+            {canPublishLive ? (
+              <ShieldCheck
+                className="h-5 w-5 shrink-0 text-indigo-600 dark:text-indigo-400"
+                aria-hidden="true"
+              />
+            ) : (
+              <MapPin
+                className={`h-5 w-5 shrink-0 ${
+                  isAdding ? 'text-red-600 dark:text-red-400' : 'text-amber-600 dark:text-amber-400'
+                }`}
+                aria-hidden="true"
+              />
+            )}
             <div className="min-w-0">
               <h2
                 id="edit-gps-modal-title"
                 className="text-base font-bold text-slate-950 dark:text-slate-50 truncate"
               >
-                {isAdding ? 'Add GPS Coordinates' : 'Edit Site GPS & Info'}
+                {canPublishLive
+                  ? 'Admin Curate & Edit Repeater'
+                  : isAdding
+                    ? 'Add GPS Coordinates'
+                    : 'Edit Site GPS & Info'}
               </h2>
               <p className="font-mono text-xs text-slate-500 dark:text-slate-400 truncate">
                 {site.siteName} · {site.outputFreq.toFixed(4)} MHz ·{' '}
@@ -299,6 +426,197 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+          {/* Admin Live Sync Banner & Toggle */}
+          {canPublishLive && (
+            <div className="rounded-xl border border-indigo-300 bg-indigo-50/85 p-3 dark:border-indigo-500/45 dark:bg-indigo-950/35">
+              <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={publishLive}
+                  onChange={(e) => setPublishLive(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-indigo-400 accent-indigo-600 dark:accent-indigo-400 cursor-pointer"
+                />
+                <span className="min-w-0">
+                  <span className="block text-xs font-bold text-indigo-950 dark:text-indigo-100">
+                    Publish update live to all riders (Supabase)
+                  </span>
+                  <span className="mt-0.5 block text-[11px] leading-relaxed text-indigo-900/80 dark:text-indigo-200/80">
+                    Synced automatically to buddies&apos; phones next time they&apos;re online and cached offline.
+                  </span>
+                </span>
+              </label>
+            </div>
+          )}
+
+          {/* Site Name & Region + Access */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="edit-site-name"
+                className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300"
+              >
+                Repeater / Site Name
+              </label>
+              <input
+                id="edit-site-name"
+                type="text"
+                maxLength={120}
+                value={siteName}
+                onChange={(e) => setSiteName(e.target.value)}
+                className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-slate-50 px-3 text-sm font-semibold text-slate-900 focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500/30 dark:border-slate-700 dark:bg-[#0E1116] dark:text-slate-100"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="edit-site-region"
+                className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300"
+              >
+                City / Region
+              </label>
+              <input
+                id="edit-site-region"
+                type="text"
+                maxLength={100}
+                value={region}
+                onChange={(e) => setRegion(e.target.value)}
+                placeholder="e.g. Las Vegas, NV"
+                className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-slate-50 px-3 text-sm text-slate-900 focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500/30 dark:border-slate-700 dark:bg-[#0E1116] dark:text-slate-100"
+              />
+            </div>
+          </div>
+
+          {/* Tones (TX & RX CTCSS / DTCS) & Access */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50/90 p-3 space-y-2.5 dark:border-slate-800 dark:bg-[#0E1116]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                TX &amp; RX Tones
+              </span>
+              <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={matchRxToTx}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setMatchRxToTx(checked);
+                    if (checked) {
+                      setRxSelect(txSelect);
+                      setRxCustom(txCustom);
+                    }
+                  }}
+                  className="h-3.5 w-3.5 rounded border-slate-300 accent-amber-600 dark:accent-amber-500 cursor-pointer"
+                />
+                <span>Match RX to TX</span>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div>
+                <label
+                  htmlFor="edit-tx-tone"
+                  className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-400"
+                >
+                  TX Tone (Uplink)
+                </label>
+                <select
+                  id="edit-tx-tone"
+                  value={txSelect}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setTxSelect(next);
+                    if (matchRxToTx) {
+                      setRxSelect(next);
+                    }
+                  }}
+                  className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-2.5 font-mono text-xs font-bold text-slate-900 focus:border-amber-500 focus:outline-none dark:border-slate-700 dark:bg-[#14181F] dark:text-slate-100"
+                >
+                  <option value="CSQ">None / CSQ (Carrier Open)</option>
+                  {STANDARD_CTCSS_TONES.map((t) => (
+                    <option key={t} value={t}>
+                      {t} Hz (CTCSS)
+                    </option>
+                  ))}
+                  <option value="DCS">Custom DTCS / Tone...</option>
+                </select>
+                {txSelect === 'DCS' && (
+                  <input
+                    type="text"
+                    value={txCustom}
+                    onChange={(e) => {
+                      setTxCustom(e.target.value);
+                      if (matchRxToTx) setRxCustom(e.target.value);
+                    }}
+                    placeholder="e.g. 071 or 023N"
+                    className="mt-1.5 min-h-[38px] w-full rounded-lg border border-slate-300 bg-white px-2.5 font-mono text-xs text-slate-900 dark:border-slate-700 dark:bg-[#14181F] dark:text-slate-100"
+                  />
+                )}
+              </div>
+
+              <div>
+                <label
+                  htmlFor="edit-rx-tone"
+                  className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-400"
+                >
+                  RX Tone (Downlink)
+                </label>
+                <select
+                  id="edit-rx-tone"
+                  disabled={matchRxToTx}
+                  value={matchRxToTx ? txSelect : rxSelect}
+                  onChange={(e) => setRxSelect(e.target.value)}
+                  className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-2.5 font-mono text-xs font-bold text-slate-900 disabled:opacity-60 focus:border-amber-500 focus:outline-none dark:border-slate-700 dark:bg-[#14181F] dark:text-slate-100"
+                >
+                  <option value="CSQ">None / CSQ (Carrier Open)</option>
+                  {STANDARD_CTCSS_TONES.map((t) => (
+                    <option key={t} value={t}>
+                      {t} Hz (CTCSS)
+                    </option>
+                  ))}
+                  <option value="DCS">Custom DTCS / Tone...</option>
+                </select>
+                {!matchRxToTx && rxSelect === 'DCS' && (
+                  <input
+                    type="text"
+                    value={rxCustom}
+                    onChange={(e) => setRxCustom(e.target.value)}
+                    placeholder="e.g. 071 or 023N"
+                    className="mt-1.5 min-h-[38px] w-full rounded-lg border border-slate-300 bg-white px-2.5 font-mono text-xs text-slate-900 dark:border-slate-700 dark:bg-[#14181F] dark:text-slate-100"
+                  />
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                Repeater Access
+              </span>
+              <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5 dark:border-slate-700 dark:bg-[#14181F]">
+                <button
+                  type="button"
+                  onClick={() => setAccess('Open')}
+                  className={`rounded-md px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
+                    access === 'Open'
+                      ? 'bg-emerald-600 text-white'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  Open
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAccess('Closed')}
+                  className={`rounded-md px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
+                    access === 'Closed'
+                      ? 'bg-rose-600 text-white'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  Closed / Permission
+                </button>
+              </div>
+            </div>
+          </div>
+
           {/* Channel Mode: TX / RX (Two-Way) vs. RX Only (Listen Only) */}
           <div className="rounded-xl border border-slate-200 bg-slate-50/90 p-3 dark:border-slate-800 dark:bg-[#0E1116]">
             <div className="mb-2 flex items-center justify-between gap-2">
@@ -595,6 +913,7 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
             <textarea
               id="gps-notes-input"
               rows={2}
+              maxLength={500}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="e.g. Covers Sand Hollow & Virgin River Gorge north exit"
@@ -614,7 +933,7 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
 
         {/* Footer Actions */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-5 py-4 dark:border-slate-800">
-          {onOpenCommunitySubmit ? (
+          {onOpenCommunitySubmit && !canPublishLive ? (
             <button
               type="button"
               onClick={() => {
@@ -624,18 +943,20 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
                 const parsedRange = rangeEnabled
                   ? Number.parseFloat(rangeStr.trim().replace(/[~a-z\s,]/gi, ''))
                   : Number.NaN;
+                const txRes = resolveToneChoice(txSelect, txCustom);
+                const rxRes = matchRxToTx ? txRes : resolveToneChoice(rxSelect, rxCustom);
                 onClose();
                 onOpenCommunitySubmit({
                   kind: 'gps-fix',
                   callsign: callsign.trim().toUpperCase() || site.callsign,
-                  repeaterName: site.siteName,
-                  stateRegion: site.region,
+                  repeaterName: siteName.trim() || site.siteName,
+                  stateRegion: region.trim() || site.region,
                   outputFreq: site.outputFreq,
                   offset: isRxOnly ? 0 : site.offset,
-                  txTone: site.txTone,
-                  txToneType: site.txToneType,
-                  rxTone: site.rxTone,
-                  rxToneType: site.rxToneType,
+                  txTone: txRes?.tone ?? site.txTone,
+                  txToneType: txRes?.toneType ?? site.txToneType,
+                  rxTone: rxRes?.tone ?? site.rxTone,
+                  rxToneType: rxRes?.toneType ?? site.rxToneType,
                   latitude: parsedLat !== null ? parsedLat : site.latitude,
                   longitude: parsedLon !== null ? parsedLon : site.longitude,
                   elevationFt: !Number.isNaN(parsedElev) ? parsedElev : site.elevationFt,
@@ -667,10 +988,27 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
 
             <button
               type="submit"
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-slate-900 px-5 py-2 text-sm font-bold text-white hover:bg-slate-800 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400 cursor-pointer"
+              disabled={saving}
+              className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl px-5 py-2 text-sm font-bold disabled:opacity-60 cursor-pointer ${
+                canPublishLive && publishLive
+                  ? 'bg-indigo-600 text-white hover:bg-indigo-700 dark:bg-indigo-500 dark:text-white dark:hover:bg-indigo-400'
+                  : 'bg-slate-900 text-white hover:bg-slate-800 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400'
+              }`}
             >
-              <Save className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>Save Changes</span>
+              {saving ? (
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+              ) : canPublishLive && publishLive ? (
+                <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+              ) : (
+                <Save className="h-4 w-4 shrink-0" aria-hidden="true" />
+              )}
+              <span>
+                {saving
+                  ? 'Publishing...'
+                  : canPublishLive && publishLive
+                    ? 'Publish to All Riders'
+                    : 'Save on This Phone'}
+              </span>
             </button>
           </div>
         </div>
@@ -678,7 +1016,7 @@ export const EditSiteGpsModal: React.FC<EditSiteGpsModalProps> = ({
 
       <MapPinPickerModal
         isOpen={isMapPickerOpen}
-        siteLabel={site.siteName}
+        siteLabel={siteName || site.siteName}
         initialCoords={(() => {
           const lat = parseLatitudeInput(latStr);
           const lon = parseLongitudeInput(lonStr);

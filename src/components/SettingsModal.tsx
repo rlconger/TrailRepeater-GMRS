@@ -17,6 +17,7 @@ import {
   Moon,
   Plus,
   Radio,
+  RefreshCw,
   RotateCcw,
   Settings,
   Share2,
@@ -31,7 +32,8 @@ import {
   UploadCloud,
   X,
 } from 'lucide-react';
-import { WESTERN_US_PACKS } from '../data/regionalPacks';
+import { REGIONAL_PACKS_VERSION, WESTERN_US_PACKS } from '../data/regionalPacks';
+import type { CommunitySubmission } from '../types/community';
 import type {
   ChannelLabelMode,
   RegionalPackId,
@@ -64,22 +66,27 @@ interface SettingsModalProps {
   enabledPacks: RegionalPackId[];
   onToggleRegionalPack: (packId: RegionalPackId) => Promise<void>;
   contributorHandle: string;
+  pendingSubmissions: CommunitySubmission[];
   pendingSubmissionCount: number;
   syncingOutbox: boolean;
   outboxSyncError: string | null;
   outboxSyncSuccess: string | null;
   onSyncPendingNow: () => void;
+  onClearPendingSubmission: (id: string) => void;
+  onClearAllPendingSubmissions: () => void;
   onOpenCommunitySubmit: () => void;
   onOpenLeaderboard: () => void;
   onOpenOnboardingWizard: () => void;
   repeaters: Repeater[];
   recentlyDeleted: Repeater[];
   onOpenCsvImport: () => void;
+  onRefreshBuiltInPacks: () => Promise<void>;
   onClearDatabase: () => Promise<void>;
   onRestoreRecentlyDeleted: () => Promise<void>;
   onMergeDatabase: (incoming: Repeater[]) => Promise<void>;
   onReplaceDatabase: (incoming: Repeater[]) => Promise<void>;
   adminSession: AdminSession | null;
+  adminOverrideCount: number;
   inactiveCount: number;
   showInactive: boolean;
   onToggleShowInactive: () => void;
@@ -179,22 +186,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   enabledPacks,
   onToggleRegionalPack,
   contributorHandle,
+  pendingSubmissions,
   pendingSubmissionCount,
   syncingOutbox,
   outboxSyncError,
   outboxSyncSuccess,
   onSyncPendingNow,
+  onClearPendingSubmission,
+  onClearAllPendingSubmissions,
   onOpenCommunitySubmit,
   onOpenLeaderboard,
   onOpenOnboardingWizard,
   repeaters,
   recentlyDeleted,
   onOpenCsvImport,
+  onRefreshBuiltInPacks,
   onClearDatabase,
   onRestoreRecentlyDeleted,
   onMergeDatabase,
   onReplaceDatabase,
   adminSession,
+  adminOverrideCount,
   inactiveCount,
   showInactive,
   onToggleShowInactive,
@@ -751,6 +763,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               })}
             </div>
 
+            {/* Built-In Pack Version + Manual Refresh */}
+            {enabledPacks.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2 text-[11px] dark:border-slate-800 dark:bg-[#0E1116]">
+                <span className="text-slate-600 dark:text-slate-400">
+                  Built-in pack version:{' '}
+                  <strong className="font-mono text-slate-800 dark:text-slate-200">
+                    {REGIONAL_PACKS_VERSION}
+                  </strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await onRefreshBuiltInPacks();
+                    setStatusMessage(
+                      `Refreshed enabled built-in packs (${REGIONAL_PACKS_VERSION}). Personal imported repeaters were kept.`
+                    );
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-[#1B212C] dark:text-slate-200 dark:hover:bg-[#222936] cursor-pointer"
+                >
+                  <RefreshCw className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  <span>Refresh Packs</span>
+                </button>
+              </div>
+            )}
+
             {/* Nationwide CSV Banner */}
             <div className="flex items-start gap-2 rounded-xl border border-sky-200/90 bg-sky-50/75 px-3.5 py-2.5 text-xs text-sky-950 dark:border-sky-500/35 dark:bg-sky-950/25 dark:text-sky-100">
               <Globe
@@ -907,28 +944,81 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       {pendingSubmissionCount === 1 ? 'submission' : 'submissions'} waiting to upload
                     </p>
                     <p className="text-[11px] text-amber-900/80 dark:text-amber-300/80">
-                      Tap Sync Now to upload directly to Supabase right now.
+                      Stored on this phone until uploaded. Retry sync or remove stuck items below.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={onSyncPendingNow}
-                    disabled={syncingOutbox}
-                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-60 cursor-pointer shrink-0"
-                  >
-                    {syncingOutbox ? (
-                      <>
-                        <Loader2 className="h-4 w-4 animate-spin shrink-0" aria-hidden="true" />
-                        <span>Syncing...</span>
-                      </>
-                    ) : (
-                      <>
-                        <UploadCloud className="h-4 w-4 shrink-0" aria-hidden="true" />
-                        <span>Sync Now</span>
-                      </>
-                    )}
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={onSyncPendingNow}
+                      disabled={syncingOutbox}
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
+                    >
+                      {syncingOutbox ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" aria-hidden="true" />
+                          <span>Syncing...</span>
+                        </>
+                      ) : (
+                        <>
+                          <UploadCloud className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>Sync Now</span>
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClearAllPendingSubmissions();
+                        setStatusMessage('Cleared queued submissions from this device.');
+                      }}
+                      className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-rose-300 bg-white px-2.5 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-50 dark:border-rose-500/40 dark:bg-[#14181F] dark:text-rose-300 dark:hover:bg-rose-950/40 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>Clear</span>
+                    </button>
+                  </div>
                 </div>
+
+                {/* Visible list of queued items so stuck submissions can be inspected or deleted directly */}
+                {pendingSubmissions.length > 0 && (
+                  <ul className="divide-y divide-amber-200/80 rounded-lg border border-amber-200/90 bg-white/90 px-2.5 dark:divide-amber-500/20 dark:border-amber-500/30 dark:bg-[#14181F]/90">
+                    {pendingSubmissions.map((item) => (
+                      <li
+                        key={item.id}
+                        className="flex items-center justify-between gap-2 py-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-950 dark:text-slate-100 truncate">
+                            {item.repeaterName || 'Untitled Repeater'}
+                          </div>
+                          <div className="font-mono text-[11px] text-slate-600 dark:text-slate-400 truncate">
+                            {typeof item.outputFreq === 'number'
+                              ? `${item.outputFreq.toFixed(4)} MHz`
+                              : 'Freq unknown'}
+                            {item.stateRegion ? ` · ${item.stateRegion}` : ''}
+                            {item.createdAt
+                              ? ` · Queued ${new Date(item.createdAt).toLocaleDateString()}`
+                              : ''}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClearPendingSubmission(item.id);
+                            setStatusMessage(`Removed "${item.repeaterName}" from upload queue.`);
+                          }}
+                          title="Remove from upload queue"
+                          aria-label={`Remove ${item.repeaterName} from upload queue`}
+                          className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-100 dark:border-rose-500/35 dark:bg-rose-950/35 dark:text-rose-300 shrink-0 cursor-pointer"
+                        >
+                          <Trash2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          <span>Remove</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
 
                 {outboxSyncError && (
                   <div
@@ -1099,9 +1189,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
 
                 <p className="text-[11px] leading-relaxed text-indigo-900/90 dark:text-indigo-200/90">
-                  Expand <strong>Details</strong> on any repeater card to mark it{' '}
-                  <strong>Inactive</strong> for all riders, or toggle below to view and reactivate
-                  retired repeaters.
+                  Expand <strong>Details</strong> on any built-in or community repeater to{' '}
+                  <strong>Edit Repeater (Admin)</strong> live for all riders or mark it{' '}
+                  <strong>Inactive</strong>.
+                  {adminOverrideCount > 0
+                    ? ` (${adminOverrideCount} live ${adminOverrideCount === 1 ? 'override' : 'overrides'} active)`
+                    : ''}
                 </p>
 
                 <button
@@ -1126,6 +1219,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </span>
                   </span>
                   <span className="font-mono tabular-nums">{inactiveCount}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const snapshot = {
+                      format: 'trailrepeater-master-pack-snapshot-v1',
+                      packVersion: REGIONAL_PACKS_VERSION,
+                      exportedAt: new Date().toISOString(),
+                      activeCount: repeaters.filter((r) => !r.isInactive).length,
+                      inactiveCount,
+                      liveOverrideCount: adminOverrideCount,
+                      repeaters,
+                    };
+                    const fileName = `trailrepeater-master-snapshot-${new Date().toISOString().slice(0, 10)}.json`;
+                    triggerDownload(JSON.stringify(snapshot, null, 2), fileName);
+                    setStatusMessage(
+                      `Exported curated master snapshot (${repeaters.length} repeaters) to ${fileName}.`
+                    );
+                  }}
+                  className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-indigo-300 bg-white px-3.5 py-2 text-xs font-bold text-indigo-950 hover:bg-indigo-50 dark:border-indigo-500/40 dark:bg-[#14181F] dark:text-indigo-100 dark:hover:bg-[#1B212C] cursor-pointer"
+                >
+                  <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Export Curated Master Pack Snapshot (.json)</span>
                 </button>
               </div>
             ) : (

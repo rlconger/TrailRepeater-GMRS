@@ -1,6 +1,13 @@
 import type { RegionalPackId, Repeater } from '../types/repeater';
 import { STARTER_REPEATERS } from './starterRepeaters';
 
+/**
+ * Bump this version string whenever built-in regional pack repeaters are added,
+ * edited, or removed. Existing users' devices automatically refresh their enabled
+ * built-in packs on next launch while keeping all personal CSV/local repeaters intact.
+ */
+export const REGIONAL_PACKS_VERSION = '2026-12-10-v1';
+
 export interface RegionalPack {
   id: RegionalPackId;
   name: string;

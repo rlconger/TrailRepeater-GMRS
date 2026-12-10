@@ -67,13 +67,19 @@ import {
 import {
   type AdminSession,
   type InactiveOverrideMap,
+  type RepeaterOverrideMap,
+  applyRepeaterFieldOverride,
   fetchInactiveOverridesFromSupabase,
+  fetchRepeaterOverridesFromSupabase,
   loadCachedInactiveOverrides,
+  loadCachedRepeaterOverrides,
   resolveRepeaterInactiveInfo,
   saveCachedInactiveOverrides,
+  saveCachedRepeaterOverrides,
   setSharedRepeaterInactiveStatus,
   signInAdmin,
   signOutAdmin,
+  upsertSharedRepeaterOverride,
 } from './utils/adminStatus';
 import {
   getRepeaterCheckKey,
@@ -99,6 +105,7 @@ import {
   normalizeToneFilterKey,
 } from './utils/radioTranslator';
 import {
+  forceRefreshEnabledStarterPacks,
   loadPreferences,
   loadRecentlyDeleted,
   loadRepeaters,
@@ -214,6 +221,9 @@ export default function App() {
   const [sharedInactiveOverrides, setSharedInactiveOverrides] = useState<InactiveOverrideMap>(() =>
     loadCachedInactiveOverrides()
   );
+  const [sharedFieldOverrides, setSharedFieldOverrides] = useState<RepeaterOverrideMap>(() =>
+    loadCachedRepeaterOverrides()
+  );
   const isAdmin = adminSession !== null;
 
   const pendingSubmissionsRef = useRef<CommunitySubmission[]>(pendingSubmissions);
@@ -261,15 +271,17 @@ export default function App() {
     const activeHandle = handleOverride ?? contributorHandle;
     setLeaderboardLoading(true);
     try {
-      const [repeatersRes, leaderboardRes, inactiveRes] = await Promise.all([
+      const [repeatersRes, leaderboardRes, inactiveRes, fieldOverridesRes] = await Promise.all([
         fetchCommunityRepeatersFromSupabase(),
         fetchContributorLeaderboardFromSupabase(activeHandle),
         fetchInactiveOverridesFromSupabase(),
+        fetchRepeaterOverridesFromSupabase(),
       ]);
       setCommunityRepeaters(repeatersRes.repeaters);
       setLeaderboardEntries(leaderboardRes.entries);
       setLeaderboardFromCache(leaderboardRes.fromCache);
       setSharedInactiveOverrides(inactiveRes.map);
+      setSharedFieldOverrides(fieldOverridesRes.map);
     } finally {
       setLeaderboardLoading(false);
     }
@@ -559,16 +571,30 @@ export default function App() {
     }
   };
 
-  // Merge built-in starter packs + user's CHIRP CSV channels + cached/live Supabase community repeaters
-  // while deduplicating identical frequency + tone + site setups and applying on-air verification counts
-  const allMergedRepeaters = useMemo(
-    () =>
-      applyLocalVerifications(
-        mergeCommunityRepeaters(repeaters, communityRepeaters),
-        localVerificationCounts
-      ),
-    [repeaters, communityRepeaters, localVerificationCounts]
-  );
+  // Merge built-in starter packs + user's CHIRP CSV channels + cached/live Supabase community repeaters,
+  // apply live admin field overrides + inactive status, and apply on-air verification counts.
+  const allMergedRepeaters = useMemo(() => {
+    const merged = applyLocalVerifications(
+      mergeCommunityRepeaters(repeaters, communityRepeaters),
+      localVerificationCounts
+    );
+    return merged.map((r) => {
+      const withFields = applyRepeaterFieldOverride(r, sharedFieldOverrides);
+      const inactiveInfo = resolveRepeaterInactiveInfo(withFields, sharedInactiveOverrides);
+      return {
+        ...withFields,
+        isInactive: inactiveInfo.isInactive,
+        inactiveReason: inactiveInfo.inactiveReason,
+        inactiveUpdatedAt: inactiveInfo.inactiveUpdatedAt,
+      };
+    });
+  }, [
+    repeaters,
+    communityRepeaters,
+    localVerificationCounts,
+    sharedFieldOverrides,
+    sharedInactiveOverrides,
+  ]);
 
   // Comprehensive pool (all built-in Western US packs + active local repeaters + cachedCommunityRepeaters)
   // used to detect duplicate/misspelled repeaters before inserting into Supabase
@@ -1055,6 +1081,42 @@ export default function App() {
     }
   };
 
+  const handleClearAllPendingSubmissions = () => {
+    setPendingSubmissions([]);
+    savePendingSubmissions([]);
+    setOutboxSyncError(null);
+    setSyncBannerMessage('Cleared queued submissions from this device');
+    window.setTimeout(() => setSyncBannerMessage(null), 4000);
+  };
+
+  const handleRefreshBuiltInPacks = async () => {
+    const refreshed = await forceRefreshEnabledStarterPacks(repeaters, enabledPacks);
+    setRepeaters(refreshed);
+    setSyncBannerMessage('Refreshed built-in regional packs');
+    window.setTimeout(() => setSyncBannerMessage(null), 4500);
+  };
+
+  const handleShareLocalToCommunity = (site: Repeater) => {
+    setSubmissionDraft({
+      kind: 'new-repeater',
+      callsign: site.callsign,
+      repeaterName: site.siteName,
+      stateRegion: site.region,
+      outputFreq: site.outputFreq,
+      offset: site.isRxOnly ? 0 : site.offset,
+      txTone: site.txTone,
+      txToneType: site.txToneType,
+      rxTone: site.rxTone,
+      rxToneType: site.rxToneType,
+      latitude: site.latitude,
+      longitude: site.longitude,
+      elevationFt: site.elevationFt,
+      estimatedRangeMiles: site.estimatedRangeMiles ?? null,
+      accessStatus: site.isRxOnly ? 'rx-only' : 'open',
+      notes: site.notes,
+    });
+  };
+
   const handleVerifyExistingRepeater = async (
     repeater: Repeater,
     handle: string
@@ -1093,10 +1155,57 @@ export default function App() {
     saveRecentlyDeleted([]);
   };
 
-  const handleSaveSiteGps = async (update: SiteGpsUpdate) => {
+  const handleSaveSiteGps = async (
+    update: SiteGpsUpdate
+  ): Promise<{ ok: true } | { ok: false; error: string }> => {
     const hasCoords = update.latitude !== null && update.longitude !== null;
+
+    if (update.publishForAllRiders && adminSession) {
+      const targetSite = allMergedRepeaters.find((r) => r.id === update.id);
+      if (!targetSite) {
+        return { ok: false, error: 'Could not locate repeater record to publish.' };
+      }
+      const res = await upsertSharedRepeaterOverride(targetSite, {
+        siteName: update.siteName,
+        callsign: update.callsign,
+        region: update.region,
+        txTone: update.txTone,
+        txToneType: update.txToneType,
+        rxTone: update.rxTone,
+        rxToneType: update.rxToneType,
+        latitude: update.latitude,
+        longitude: update.longitude,
+        elevationFt: update.elevationFt,
+        estimatedRangeMiles: update.estimatedRangeMiles,
+        isRxOnly: update.isRxOnly,
+        access: update.access,
+        notes: update.notes,
+      });
+
+      if (!res.ok) {
+        return { ok: false, error: res.error };
+      }
+
+      setSharedFieldOverrides((prev) => {
+        const next = { ...prev, [res.override.key]: res.override };
+        saveCachedRepeaterOverrides(next);
+        return next;
+      });
+
+      setSyncBannerMessage(`Published "${update.siteName}" live for all riders`);
+      window.setTimeout(() => setSyncBannerMessage(null), 5500);
+      return { ok: true };
+    }
+
     const applyUpdate = (r: Repeater): Repeater => ({
       ...r,
+      siteName: update.siteName,
+      region: update.region,
+      txTone: update.txTone,
+      txToneType: update.txToneType,
+      rxTone: update.rxTone,
+      rxToneType: update.rxToneType,
+      access: update.access,
       latitude: update.latitude,
       longitude: update.longitude,
       elevationFt: update.elevationFt,
@@ -1125,6 +1234,7 @@ export default function App() {
 
     setRepeaters(updated);
     await saveRepeaters(updated);
+    return { ok: true };
   };
 
   const handleUpdateEstimatedRange = async (siteId: string, rangeMiles: number | null) => {
@@ -1189,8 +1299,12 @@ export default function App() {
       return { ok: false, error: res.error };
     }
     setAdminSession(res.session);
-    const inactiveRes = await fetchInactiveOverridesFromSupabase();
+    const [inactiveRes, fieldOverridesRes] = await Promise.all([
+      fetchInactiveOverridesFromSupabase(),
+      fetchRepeaterOverridesFromSupabase(),
+    ]);
     setSharedInactiveOverrides(inactiveRes.map);
+    setSharedFieldOverrides(fieldOverridesRes.map);
     setSyncBannerMessage(`Admin mode active (${res.session.email})`);
     window.setTimeout(() => setSyncBannerMessage(null), 5000);
     return { ok: true };
@@ -1531,6 +1645,7 @@ export default function App() {
                   onExplainTerm={setActiveGlossaryTerm}
                   isAdmin={isAdmin}
                   onSetSiteInactive={handleSetSiteInactive}
+                  onShareLocalToCommunity={handleShareLocalToCommunity}
                 />
               ))}
             </section>
@@ -1681,6 +1796,7 @@ export default function App() {
         enabledPacks={enabledPacks}
         onToggleRegionalPack={handleToggleRegionalPack}
         contributorHandle={contributorHandle}
+        pendingSubmissions={pendingSubmissions}
         pendingSubmissionCount={pendingSubmissions.length}
         syncingOutbox={syncingOutbox}
         outboxSyncError={outboxSyncError}
@@ -1688,6 +1804,8 @@ export default function App() {
         onSyncPendingNow={() => {
           void flushOfflineOutbox();
         }}
+        onClearPendingSubmission={handleClearPendingSubmission}
+        onClearAllPendingSubmissions={handleClearAllPendingSubmissions}
         onOpenCommunitySubmit={() => setSubmissionDraft({ kind: 'new-repeater' })}
         onOpenLeaderboard={() => {
           setIsLeaderboardOpen(true);
@@ -1699,11 +1817,13 @@ export default function App() {
         repeaters={allMergedRepeaters}
         recentlyDeleted={recentlyDeleted}
         onOpenCsvImport={() => setIsImportOpen(true)}
+        onRefreshBuiltInPacks={handleRefreshBuiltInPacks}
         onClearDatabase={handleClearDatabase}
         onRestoreRecentlyDeleted={handleRestoreRecentlyDeleted}
         onMergeDatabase={handleImportMerge}
         onReplaceDatabase={handleImportReplace}
         adminSession={adminSession}
+        adminOverrideCount={Object.keys(sharedFieldOverrides).length}
         inactiveCount={inactiveCount}
         showInactive={showInactive}
         onToggleShowInactive={() => setShowInactive((prev) => !prev)}
@@ -1723,6 +1843,7 @@ export default function App() {
       <EditSiteGpsModal
         site={editingSite}
         userCoords={userCoords}
+        isAdmin={isAdmin}
         onClose={() => setEditingSite(null)}
         onSave={handleSaveSiteGps}
         onOpenCommunitySubmit={(draft) => setSubmissionDraft(draft)}
@@ -1767,6 +1888,7 @@ export default function App() {
         }}
         onOpenNewSubmission={() => setSubmissionDraft({ kind: 'new-repeater' })}
         onClearPendingSubmission={handleClearPendingSubmission}
+        onClearAllPendingSubmissions={handleClearAllPendingSubmissions}
       />
 
       <OfflineShareModal

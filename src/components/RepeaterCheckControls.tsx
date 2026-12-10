@@ -13,6 +13,7 @@ import {
 
 interface RepeaterCheckControlsProps {
   site: Repeater;
+  onShareLocalToCommunity?: (site: Repeater) => void;
 }
 
 const REASONS: CheckReason[] = ['no_response', 'no_access', 'owner_down'];
@@ -22,7 +23,10 @@ const REASONS: CheckReason[] = ['no_response', 'no_access', 'owner_down'];
  * ("Last worked 3 days ago", "2 riders reported trouble", "Likely down").
  * Works offline: taps are saved on the phone and sent when there's signal.
  */
-export const RepeaterCheckControls: React.FC<RepeaterCheckControlsProps> = ({ site }) => {
+export const RepeaterCheckControls: React.FC<RepeaterCheckControlsProps> = ({
+  site,
+  onShareLocalToCommunity,
+}) => {
   const key = site.isMobileChannel || site.isRxOnly ? null : getRepeaterCheckKey(site);
   const view = useRepeaterCheck(key);
   const [askingWhy, setAskingWhy] = useState(false);
@@ -35,14 +39,24 @@ export const RepeaterCheckControls: React.FC<RepeaterCheckControlsProps> = ({ si
   }, [savedNote]);
 
   // Repeaters kept only on this phone (imported from a radio file, or added with
-  // "Save Locally Only") have nobody to share a report with. Say so, so a missing
-  // button doesn't look broken.
+  // "Save Locally Only") have nobody to share a report with.
   if (!key && site.source === 'imported' && !site.isMobileChannel && !site.isRxOnly) {
     return (
-      <p className="mt-2 inline-flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
-        <Smartphone className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        Only on this phone, not shared with the community
-      </p>
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-amber-300/90 bg-amber-50/50 px-2.5 py-1.5 text-[11px] text-amber-950/85 dark:border-amber-500/35 dark:bg-amber-950/20 dark:text-amber-200/90">
+        <span className="inline-flex items-center gap-1.5">
+          <Smartphone className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+          <span>Saved on this phone only — not visible to buddies</span>
+        </span>
+        {onShareLocalToCommunity && (
+          <button
+            type="button"
+            onClick={() => onShareLocalToCommunity(site)}
+            className="font-bold text-amber-800 underline decoration-amber-500/70 underline-offset-2 hover:text-amber-950 dark:text-amber-300 dark:hover:text-amber-200 whitespace-nowrap cursor-pointer"
+          >
+            Share to Community
+          </button>
+        )}
+      </div>
     );
   }
 

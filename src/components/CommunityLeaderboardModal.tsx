@@ -41,6 +41,7 @@ interface CommunityLeaderboardModalProps {
   onSyncPendingNow: () => void;
   onOpenNewSubmission: () => void;
   onClearPendingSubmission: (id: string) => void;
+  onClearAllPendingSubmissions?: () => void;
 }
 
 export const CommunityLeaderboardModal: React.FC<CommunityLeaderboardModalProps> = ({
@@ -60,6 +61,7 @@ export const CommunityLeaderboardModal: React.FC<CommunityLeaderboardModalProps>
   onSyncPendingNow,
   onOpenNewSubmission,
   onClearPendingSubmission,
+  onClearAllPendingSubmissions,
 }) => {
   const [editingHandle, setEditingHandle] = useState(false);
   const [handleInput, setHandleInput] = useState(contributorHandle);
@@ -307,6 +309,16 @@ export const CommunityLeaderboardModal: React.FC<CommunityLeaderboardModalProps>
                     <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>GitHub</span>
                   </a>
+                  {onClearAllPendingSubmissions && (
+                    <button
+                      type="button"
+                      onClick={onClearAllPendingSubmissions}
+                      className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-100 dark:border-rose-500/40 dark:bg-rose-950/35 dark:text-rose-300 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Clear Queue</span>
+                    </button>
+                  )}
                 </div>
               </div>
 

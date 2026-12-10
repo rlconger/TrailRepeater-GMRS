@@ -3,6 +3,7 @@ import {
   DEFAULT_ENABLED_PACKS,
   getRepeatersForPacks,
   inferPackIdFromRepeaterId,
+  REGIONAL_PACKS_VERSION,
   WESTERN_US_PACKS,
 } from '../data/regionalPacks';
 import type {
@@ -19,6 +20,7 @@ const DB_VERSION = 1;
 const STORE_NAME = 'repeaters';
 const LS_REPEATERS_KEY = 'trailrepeater_repeaters_v1';
 const LS_DB_INIT_KEY = 'trailrepeater_db_init_v2';
+const LS_PACK_VERSION_KEY = 'trailrepeater_packs_version_v1';
 const LS_PREFS_KEY = 'trailrepeater_prefs_v2';
 const LS_PREFS_LEGACY_KEY = 'trailrepeater_prefs_v1';
 const LS_DELETED_KEY = 'trailrepeater_recently_deleted_v1';
@@ -218,7 +220,98 @@ function isDatabaseInitialized(): boolean {
   }
 }
 
+function getSavedPackVersion(): string | null {
+  try {
+    return localStorage.getItem(LS_PACK_VERSION_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function savePackVersion(version: string): void {
+  try {
+    localStorage.setItem(LS_PACK_VERSION_KEY, version);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/**
+ * Replaces built-in starter pack repeaters with the latest master pack entries
+ * for all currently enabled packs while preserving every user-imported / local
+ * repeater and any custom estimated range values the user set on starter sites.
+ */
+export function refreshEnabledStarterPacks(
+  currentRepeaters: Repeater[],
+  enabledPacks: RegionalPackId[]
+): Repeater[] {
+  const existingStarterById = new Map<string, Repeater>();
+  const nonStarter: Repeater[] = [];
+
+  for (const r of currentRepeaters) {
+    if (r.source === 'starter') {
+      existingStarterById.set(r.id, r);
+    } else {
+      nonStarter.push(r);
+    }
+  }
+
+  const freshStarter = getRepeatersForPacks(enabledPacks).map((fresh) => {
+    const prev = existingStarterById.get(fresh.id);
+    return {
+      ...fresh,
+      estimatedRangeMiles:
+        fresh.estimatedRangeMiles ?? prev?.estimatedRangeMiles ?? null,
+    };
+  });
+
+  return [...freshStarter, ...nonStarter];
+}
+
+export async function forceRefreshEnabledStarterPacks(
+  currentRepeaters: Repeater[],
+  enabledPacks: RegionalPackId[]
+): Promise<Repeater[]> {
+  const refreshed = refreshEnabledStarterPacks(currentRepeaters, enabledPacks);
+  await saveRepeaters(refreshed);
+  savePackVersion(REGIONAL_PACKS_VERSION);
+  return refreshed;
+}
+
 export async function loadRepeaters(): Promise<Repeater[]> {
+  const prefs = loadPreferences();
+  const packVersionChanged = getSavedPackVersion() !== REGIONAL_PACKS_VERSION;
+
+  const finalizeLoaded = async (
+    rawItems: Repeater[],
+    persistIndexedDb: boolean
+  ): Promise<Repeater[]> => {
+    const { cleaned, didMigrate } = sanitizeCachedRepeaters(rawItems);
+    let finalList = cleaned;
+    let shouldSave = didMigrate;
+
+    if (packVersionChanged && prefs.enabledPacks.length > 0) {
+      finalList = refreshEnabledStarterPacks(cleaned, prefs.enabledPacks);
+      shouldSave = true;
+    }
+
+    if (packVersionChanged) {
+      savePackVersion(REGIONAL_PACKS_VERSION);
+    }
+
+    if (shouldSave) {
+      if (persistIndexedDb) {
+        await saveRepeaters(finalList);
+      } else {
+        writeLocalFallback(finalList);
+      }
+    } else if (persistIndexedDb) {
+      writeLocalFallback(finalList);
+    }
+
+    return finalList;
+  };
+
   try {
     const db = await openDatabase();
     const items = await new Promise<Repeater[]>((resolve, reject) => {
@@ -230,45 +323,34 @@ export async function loadRepeaters(): Promise<Repeater[]> {
     });
     db.close();
     if (items.length > 0) {
-      const { cleaned, didMigrate } = sanitizeCachedRepeaters(items);
-      if (didMigrate) {
-        await saveRepeaters(cleaned);
-      } else {
-        writeLocalFallback(cleaned);
-      }
-      return cleaned;
+      return await finalizeLoaded(items, true);
     }
   } catch {
     const fallback = readLocalFallback();
     if (fallback) {
-      const { cleaned, didMigrate } = sanitizeCachedRepeaters(fallback);
-      if (didMigrate) {
-        writeLocalFallback(cleaned);
-      }
-      return cleaned;
+      return await finalizeLoaded(fallback, false);
     }
   }
 
   const fallback = readLocalFallback();
   if (fallback && fallback.length > 0) {
-    const { cleaned, didMigrate } = sanitizeCachedRepeaters(fallback);
-    if (didMigrate) {
-      writeLocalFallback(cleaned);
-    }
-    return cleaned;
+    return await finalizeLoaded(fallback, false);
   }
 
   // If the user explicitly cleared their database or turned off all packs, stay empty.
   if (isDatabaseInitialized()) {
+    if (packVersionChanged) {
+      savePackVersion(REGIONAL_PACKS_VERSION);
+    }
     return [];
   }
 
   // Fresh install: seed the default enabled regional packs (Southwest: NV / AZ / UT).
-  const prefs = loadPreferences();
   const initialRepeaters = getRepeatersForPacks(prefs.enabledPacks);
   if (initialRepeaters.length > 0) {
     await saveRepeaters(initialRepeaters);
   }
+  savePackVersion(REGIONAL_PACKS_VERSION);
   return initialRepeaters;
 }
 
@@ -297,6 +379,7 @@ export async function resetToStarterRepeaters(
 ): Promise<Repeater[]> {
   const starter = getRepeatersForPacks(packs);
   await saveRepeaters(starter);
+  savePackVersion(REGIONAL_PACKS_VERSION);
   return starter;
 }
 

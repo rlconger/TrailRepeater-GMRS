@@ -46,6 +46,7 @@ export interface Repeater {
   isInactive?: boolean; // Admin-marked inactive (hidden from riders until reactivated)
   inactiveReason?: string | null; // Optional admin note (e.g. "Removed from myGMRS / RepeaterBook")
   inactiveUpdatedAt?: string | null;
+  hasAdminOverride?: boolean; // True when live admin overrides from Supabase are applied
 }
 
 export interface LocationPreset {

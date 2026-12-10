@@ -6,12 +6,14 @@ import {
   ChevronDown,
   ChevronUp,
   Compass,
+  Globe,
   HelpCircle,
   Loader2,
   Lock,
   MapPin,
   MapPinOff,
   Navigation,
+  Package,
   Pencil,
   Power,
   PowerOff,
@@ -19,11 +21,14 @@ import {
   Radio,
   RadioTower,
   Share2,
+  ShieldCheck,
   Sliders,
+  Smartphone,
   Trash2,
   Volume2,
 } from 'lucide-react';
 import type { GmrsTermId } from '../data/gmrsGlossary';
+import { getPackById } from '../data/regionalPacks';
 import type {
   ChannelLabelMode,
   ChannelSetupGroup,
@@ -69,6 +74,7 @@ interface TrailRepeaterCardProps {
     isInactive: boolean,
     reason?: string
   ) => Promise<{ ok: boolean; error?: string }>;
+  onShareLocalToCommunity?: (site: Repeater) => void;
   onDeleteImported?: (id: string) => void;
   onExplainTerm: (termId: GmrsTermId) => void;
 }
@@ -87,6 +93,7 @@ interface CompactSiteRowProps {
     isInactive: boolean,
     reason?: string
   ) => Promise<{ ok: boolean; error?: string }>;
+  onShareLocalToCommunity?: (site: Repeater) => void;
   onDeleteImported?: (id: string) => void;
   onExplainTerm: (termId: GmrsTermId) => void;
 }
@@ -101,6 +108,7 @@ const CompactSiteRow: React.FC<CompactSiteRowProps> = ({
   onToggleMobileChannel,
   onUpdateEstimatedRange,
   onSetSiteInactive,
+  onShareLocalToCommunity,
   onDeleteImported,
   onExplainTerm,
 }) => {
@@ -190,51 +198,101 @@ const CompactSiteRow: React.FC<CompactSiteRowProps> = ({
   };
 
   // Riders' reports: a repeater 3+ riders reported down is dimmed (and sorted last by the card).
-  const checkView = useRepeaterCheck(getRepeaterCheckKey(site));
+  const checkKey = getRepeaterCheckKey(site);
+  const checkView = useRepeaterCheck(checkKey);
   const isLikelyDown = checkView?.health?.status === 'likely_down';
   const isMixedUnknownRow = isMissingFixedGps && !groupAllMissingGps;
+  const isPhoneOnly = site.source === 'imported';
+  const packMeta = site.packId ? getPackById(site.packId) : undefined;
 
   return (
     <li
       className={
         isMixedUnknownRow
           ? 'rounded-xl border border-red-400 bg-red-50/85 p-2.5 dark:border-red-500/60 dark:bg-red-950/35'
-          : !isFirst
-            ? 'border-t border-slate-200 pt-2.5 dark:border-slate-800/90'
-            : 'pt-0.5'
+          : isPhoneOnly
+            ? `${!isFirst ? 'border-t border-slate-200 pt-2.5 dark:border-slate-800/90 ' : ''}rounded-r-lg border-l-2 border-dashed border-amber-400/90 pl-2.5 dark:border-amber-500/60`
+            : !isFirst
+              ? 'border-t border-slate-200 pt-2.5 dark:border-slate-800/90'
+              : 'pt-0.5'
       }
     >
       <div className={isLikelyDown ? 'opacity-55' : mutedOutOfRange ? 'opacity-80' : ''}>
-        {/* Row 1: Site Name + My Radio CH # badge + TX/RX or RX Only badge */}
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <h4
-              className={`text-sm sm:text-[15px] font-bold truncate ${
-                site.isInactive
-                  ? 'text-slate-500 line-through dark:text-slate-400'
-                  : 'text-slate-950 dark:text-slate-50'
-              }`}
-            >
-              {site.siteName}
-            </h4>
-            {site.isInactive && (
-              <span
-                title={site.inactiveReason || 'Marked inactive by admin'}
-                className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-300 bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-300"
+        {/* Row 1: Site Name + Source Origin Pill + My Radio CH # badge + TX/RX or RX Only badge */}
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <h4
+                className={`text-sm sm:text-[15px] font-bold truncate ${
+                  site.isInactive
+                    ? 'text-slate-500 line-through dark:text-slate-400'
+                    : 'text-slate-950 dark:text-slate-50'
+                }`}
               >
-                <PowerOff className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
-                <span>Inactive</span>
-              </span>
-            )}
-            {site.access === 'Closed' && (
-              <span
-                title="Closed / Private Repeater"
-                className="inline-flex shrink-0 items-center gap-0.5 text-[10px] font-semibold text-rose-700 dark:text-rose-400"
-              >
-                <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
-                <span>Closed</span>
-              </span>
-            )}
+                {site.siteName}
+              </h4>
+              {site.isInactive && (
+                <span
+                  title={site.inactiveReason || 'Marked inactive by admin'}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-300 bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                >
+                  <PowerOff className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                  <span>Inactive</span>
+                </span>
+              )}
+              {site.access === 'Closed' && (
+                <span
+                  title="Closed / Private Repeater"
+                  className="inline-flex shrink-0 items-center gap-0.5 text-[10px] font-semibold text-rose-700 dark:text-rose-400"
+                >
+                  <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  <span>Closed</span>
+                </span>
+              )}
+            </div>
+
+            {/* Clear Origin Badge: Built-In Pack vs. Community vs. This Phone Only */}
+            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+              {site.source === 'starter' ? (
+                <span
+                  title={
+                    packMeta
+                      ? `Baked into the app's ${packMeta.name} (${packMeta.statesLabel}) regional pack`
+                      : 'Baked into a built-in regional pack'
+                  }
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-100/90 px-1.5 py-0.5 text-[10px] font-bold text-slate-700 dark:border-slate-700 dark:bg-slate-800/90 dark:text-slate-300 whitespace-nowrap"
+                >
+                  <Package className="h-2.5 w-2.5 shrink-0 text-slate-500 dark:text-slate-400" aria-hidden="true" />
+                  <span>{packMeta ? `Built-In · ${packMeta.name}` : 'Built-In Pack'}</span>
+                </span>
+              ) : site.source === 'community' ? (
+                <span
+                  title="Shared across all TrailRepeater riders via Supabase"
+                  className="inline-flex items-center gap-1 rounded-md border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[10px] font-bold text-sky-800 dark:border-sky-500/35 dark:bg-sky-500/15 dark:text-sky-300 whitespace-nowrap"
+                >
+                  <Globe className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                  <span>Community</span>
+                </span>
+              ) : (
+                <span
+                  title="Saved locally on this phone only (CSV import or private entry — not synced to buddies)"
+                  className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-900 dark:border-amber-500/45 dark:bg-amber-500/15 dark:text-amber-300 whitespace-nowrap"
+                >
+                  <Smartphone className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                  <span>This Phone Only</span>
+                </span>
+              )}
+
+              {site.hasAdminOverride && (
+                <span
+                  title="Updated live by app admin"
+                  className="inline-flex items-center gap-0.5 rounded-md border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-800 dark:border-indigo-500/35 dark:bg-indigo-500/15 dark:text-indigo-300 whitespace-nowrap"
+                >
+                  <ShieldCheck className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                  <span>Live Update</span>
+                </span>
+              )}
+            </div>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
@@ -461,7 +519,7 @@ const CompactSiteRow: React.FC<CompactSiteRowProps> = ({
       </div>
 
       {/* Rider reports: "Worked" / "Not working" + last-worked status */}
-      <RepeaterCheckControls site={site} />
+      <RepeaterCheckControls site={site} onShareLocalToCommunity={onShareLocalToCommunity} />
 
       {/* Expandable Secondary Details: Notes, Exact GPS, Elevation Math, Horizon Miles & Edit GPS */}
       {detailsOpen && (
@@ -588,10 +646,20 @@ const CompactSiteRow: React.FC<CompactSiteRowProps> = ({
             <button
               type="button"
               onClick={() => onEditSiteGps(site)}
-              className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#1B212C] dark:text-slate-200 dark:hover:bg-[#222936] whitespace-nowrap cursor-pointer"
+              className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
+                isAdmin && checkKey
+                  ? 'border-indigo-300 bg-indigo-50 text-indigo-950 hover:bg-indigo-100 dark:border-indigo-500/45 dark:bg-indigo-950/40 dark:text-indigo-200 dark:hover:bg-indigo-950/65'
+                  : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#1B212C] dark:text-slate-200 dark:hover:bg-[#222936]'
+              }`}
             >
               <Pencil className="h-3 w-3 shrink-0" aria-hidden="true" />
-              <span>{site.hasCoordinates ? 'Edit GPS & Mode' : 'Add GPS / Mode'}</span>
+              <span>
+                {isAdmin && checkKey
+                  ? 'Edit Repeater (Admin)'
+                  : site.hasCoordinates
+                    ? 'Edit GPS & Mode'
+                    : 'Add GPS / Mode'}
+              </span>
             </button>
 
             {isMobile ? (
@@ -786,6 +854,7 @@ export const TrailRepeaterCard: React.FC<TrailRepeaterCardProps> = ({
   onToggleMobileChannel,
   onUpdateEstimatedRange,
   onSetSiteInactive,
+  onShareLocalToCommunity,
   onDeleteImported,
   onExplainTerm,
 }) => {
@@ -1124,6 +1193,7 @@ export const TrailRepeaterCard: React.FC<TrailRepeaterCardProps> = ({
                   onToggleMobileChannel={onToggleMobileChannel}
                   onUpdateEstimatedRange={onUpdateEstimatedRange}
                   onSetSiteInactive={onSetSiteInactive}
+                  onShareLocalToCommunity={onShareLocalToCommunity}
                   onDeleteImported={onDeleteImported}
                   onExplainTerm={onExplainTerm}
                 />
@@ -1169,6 +1239,7 @@ export const TrailRepeaterCard: React.FC<TrailRepeaterCardProps> = ({
                         onToggleMobileChannel={onToggleMobileChannel}
                         onUpdateEstimatedRange={onUpdateEstimatedRange}
                         onSetSiteInactive={onSetSiteInactive}
+                        onShareLocalToCommunity={onShareLocalToCommunity}
                         onDeleteImported={onDeleteImported}
                         onExplainTerm={onExplainTerm}
                       />
